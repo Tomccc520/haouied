@@ -61,8 +61,8 @@ UIED-NAV 客户源码包构建脚本
   -h, --help            显示帮助
 
 说明:
-  - 会排除 node_modules、release、.git、根目录 data、运行时导出数据、本地授权文件、.env、密钥、日志和本地数据库备份。
-  - 会生成 .tgz 与 .sha256，并检查包内不包含 .license / customer-license.json / .env / 密钥文件 / 数据库备份 / 历史导出数据。
+  - 会排除 node_modules、release、.git、根目录 data、运行时导出数据、本地授权文件、实际环境配置、密钥、日志和本地数据库备份。
+  - 保留公开的环境配置示例，生成 .tgz 与 .sha256，并检查归档内容。
 EOF
 }
 
@@ -181,6 +181,7 @@ sync_source_to_stage() {
     --exclude 'coverage/' \
     --exclude 'test-results/' \
     --exclude 'frontend/test-results/' \
+    --exclude '/server/admin/dist/' \
     --exclude 'server/licenses/' \
     --exclude 'server/server/licenses/' \
     --exclude 'server/license' \
@@ -188,6 +189,9 @@ sync_source_to_stage() {
     --exclude 'license/' \
     --exclude 'licenses/' \
     --exclude '*.license' \
+    --include '/docker/.env.example' \
+    --include '/frontend/.env.example' \
+    --include '/server/admin/.env.production.example' \
     --exclude '.env' \
     --exclude '.env.*' \
     --exclude 'server/server/config/config.local.js' \
@@ -197,7 +201,8 @@ sync_source_to_stage() {
     --exclude '*.log' \
     --exclude 'server/server/run/' \
     --exclude 'server/server/logs/' \
-    --exclude 'server/server/exports/*.json' \
+    --exclude '/server/server/app/public/uploads/' \
+    --exclude '/server/server/exports/' \
     --exclude 'server/server/typings/' \
     --exclude 'docs/API/reports/*.json' \
     --exclude 'docs/API/1.0.7版本客户安装部署指引-2026-03-17.md' \
@@ -341,19 +346,21 @@ create_archive() {
 
 # 检查归档文件内是否仍包含敏感授权、本地配置或数据库备份文件。
 verify_archive_safe() {
-  local list_file
+  local list_file runtime_env_pattern
   list_file="$WORK_DIR/archive-list.txt"
   tar -tzf "$PACKAGE_FILE" > "$list_file"
 
-  if grep -E '(^|/)[^/]+\.license$|(^|/)customer-license\.json$|(^|/)\.env($|\.)|(^|/)[^/]+\.(pem|key)$|(^|/)licenses?/|/server/server/config/config\.(local|prod)\.js$|(^|/)\.(workbuddy|codex)/|(^|/)项目检查报告-' "$list_file" >/dev/null; then
+  # 仅放行三个公开示例，其他环境文件仍按运行时配置拦截。
+  runtime_env_pattern='^[^/]+/(docker/\.env\.example|frontend/\.env\.example|server/admin/\.env\.production\.example)$'
+  if grep -E '(^|/)[^/]+\.license$|(^|/)customer-license\.json$|(^|/)\.env($|\.)|(^|/)[^/]+\.(pem|key)$|(^|/)licenses?/|/server/server/config/config\.(local|prod)\.js$|(^|/)\.(workbuddy|codex)/|(^|/)项目检查报告-' "$list_file" | grep -Ev "$runtime_env_pattern" > "$WORK_DIR/runtime-config-risk.txt"; then
     log_err "客户包内仍发现授权文件、运行时配置、环境变量或密钥风险："
-    grep -E '(^|/)[^/]+\.license$|(^|/)customer-license\.json$|(^|/)\.env($|\.)|(^|/)[^/]+\.(pem|key)$|(^|/)licenses?/|/server/server/config/config\.(local|prod)\.js$|(^|/)\.(workbuddy|codex)/|(^|/)项目检查报告-' "$list_file" | head -n 20
+    head -n 20 "$WORK_DIR/runtime-config-risk.txt"
     exit 1
   fi
 
-  if grep -E '^[^/]+/data/|^[^/]+/server/server/exports/[^/]+\.json$|(^|/)([^/]*mysql_backup[^/]*|[^/]*backup[^/]*|[^/]*dump[^/]*|[^/]*mysql_data[^/]*|uied_nav_prod_[^/]*)\.sql(\.gz)?$|(^|/)export_[0-9]{8}[^/]*\.json$' "$list_file" >/dev/null; then
-    log_err "客户包内仍发现本地数据备份或导出文件风险："
-    grep -E '^[^/]+/data/|^[^/]+/server/server/exports/[^/]+\.json$|(^|/)([^/]*mysql_backup[^/]*|[^/]*backup[^/]*|[^/]*dump[^/]*|[^/]*mysql_data[^/]*|uied_nav_prod_[^/]*)\.sql(\.gz)?$|(^|/)export_[0-9]{8}[^/]*\.json$' "$list_file" | head -n 20
+  if grep -E '^[^/]+/data/|^[^/]+/server/server/(exports|app/public/uploads)/|(^|/)([^/]*mysql_backup[^/]*|[^/]*backup[^/]*|[^/]*dump[^/]*|[^/]*mysql_data[^/]*|uied_nav_prod_[^/]*)\.sql(\.gz)?$|(^|/)export_[0-9]{8}[^/]*\.json$' "$list_file" > "$WORK_DIR/data-risk.txt"; then
+    log_err "客户包内仍发现本地数据、上传文件或导出文件风险："
+    head -n 20 "$WORK_DIR/data-risk.txt"
     exit 1
   fi
 

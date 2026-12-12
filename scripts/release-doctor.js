@@ -729,8 +729,9 @@ function checkCustomerSourcePackageScriptBoundary() {
   const verifiesArchiveData = /\^\[\^\/\]\+\/data\//.test(scriptContent)
     && /mysql_backup/.test(scriptContent)
     && /export_\[0-9\]\{8\}/.test(scriptContent)
-    && /server\/server\/exports/.test(scriptContent);
-  const excludesRuntimeExports = /--exclude ['"]server\/server\/exports\/\*\.json['"]/.test(scriptContent);
+    && scriptContent.includes('server/server/(exports|app/public/uploads)/');
+  const excludesRuntimeExports = [ 'exports', 'app/public/uploads' ]
+    .every(dir => scriptContent.includes(`--exclude '/server/server/${dir}/'`));
   const excludesRuntimeConfigs = /config\/config\.prod\.js/.test(scriptContent)
     && /config\/config\.local\.js/.test(scriptContent);
   const writesCustomerInstall = /write_customer_install_docs/.test(scriptContent)
@@ -994,7 +995,7 @@ function isSensitiveDataArchiveEntry(entryName) {
   const normalized = String(entryName || '').replace(/\\/g, '/');
   const baseName = path.basename(normalized);
   return /^[^/]+\/data\//.test(normalized)
-    || /^[^/]+\/server\/server\/exports\/[^/]+\.json$/i.test(normalized)
+    || /^[^/]+\/server\/server\/(exports|app\/public\/uploads)\//i.test(normalized)
     || /(^|\/)([^/]*mysql_backup[^/]*|[^/]*backup[^/]*|[^/]*dump[^/]*|[^/]*mysql_data[^/]*|uied_nav_prod_[^/]*)\.sql(\.gz)?$/i.test(normalized)
     || /^export_[0-9]{8}[^/]*\.json$/i.test(baseName);
 }
