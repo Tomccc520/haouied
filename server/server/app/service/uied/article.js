@@ -235,14 +235,7 @@ class ArticleService extends Service {
       ? `\`${articleCategoryColumn}\` AS category_id`
       : 'NULL AS category_id';
 
-    // 关键词搜索
-    let keywordCondition = '';
-    const replacements = [];
-    if (keyword) {
-      keywordCondition = ' AND (title LIKE ? OR content LIKE ?)';
-      replacements.push(`%${keyword}%`, `%${keyword}%`);
-    }
-
+    const replacements = [ recycleBin ];
     // 构建状态条件
     let statusCondition = '';
     let status = rawStatus;
@@ -303,12 +296,15 @@ class ArticleService extends Service {
       replacements.push(tagSlug);
     }
 
+    // 关键词占位符在最后，计数和列表必须共用相同的条件与绑定顺序。
+    const keywordCondition = keyword ? ' AND (title LIKE ? OR content LIKE ?)' : '';
+    if (keyword) replacements.push(`%${keyword}%`, `%${keyword}%`);
+    const where = `WHERE is_delete = ?${statusCondition}${categoryCondition}${tagCondition}${keywordCondition}`;
     try {
       // 查询总数
       const [ countResult ] = await app.model.query(
-        `SELECT COUNT(*) as total FROM uied_article 
-         WHERE is_delete = ?${statusCondition}${categoryCondition}${tagCondition}${keywordCondition}`,
-        { replacements: [ recycleBin, ...replacements ], type: app.Sequelize.QueryTypes.SELECT }
+        `SELECT COUNT(*) as total FROM uied_article ${where}`,
+        { replacements, type: app.Sequelize.QueryTypes.SELECT }
       );
 
       // 查询列表
@@ -316,11 +312,11 @@ class ArticleService extends Service {
         `SELECT id, title, excerpt, cover_image, author, category, ${selectCategoryIdSql}, slug, status, 
                 view_count, published_at, create_time, update_time
          FROM uied_article 
-         WHERE is_delete = ?${statusCondition}${categoryCondition}${tagCondition}${keywordCondition}
+         ${where}
          ORDER BY create_time DESC
          LIMIT ? OFFSET ?`,
         {
-          replacements: [ recycleBin, ...replacements, currentPageSize, offset ],
+          replacements: [ ...replacements, currentPageSize, offset ],
           type: app.Sequelize.QueryTypes.SELECT,
         }
       );

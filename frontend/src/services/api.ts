@@ -58,7 +58,10 @@ const normalizeRequestUrl = (rawUrl: unknown, rawBaseUrl: unknown): string | und
     return rawUrl;
   }
 
-  const [pathPart, queryPart] = String(rawUrl).split('?');
+  // 保留查询值中的问号，例如带有嵌套查询的回跳地址。
+  const separator = rawUrl.indexOf('?');
+  const pathPart = separator < 0 ? rawUrl : rawUrl.slice(0, separator);
+  const queryPart = separator < 0 ? '' : rawUrl.slice(separator + 1);
   let path = pathPart.startsWith('/') ? pathPart : `/${pathPart}`;
 
   // 兼容历史公开设置路径（旧路径会触发后台鉴权）
@@ -128,7 +131,7 @@ api.interceptors.request.use(
 );
 
 // 计算重试延迟（指数退避）
-const getRetryDelay = (retryCount: number): number => {
+export const getRetryDelay = (retryCount: number): number => {
   // 指数退避: 1s, 2s, 4s...
   return RETRY_CONFIG.retryDelay * Math.pow(2, retryCount);
 };

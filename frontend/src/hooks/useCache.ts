@@ -109,9 +109,10 @@ export const clearAllCache = (): void => {
  * 清除匹配模式的缓存
  */
 export const clearCacheByPattern = (pattern: string | RegExp): void => {
-  const regex = typeof pattern === 'string' ? new RegExp(pattern) : pattern;
-  const keys = Array.from(cacheStore.keys());
-  keys.forEach(key => {
+  const regex = new RegExp(pattern);
+  cacheStore.forEach((_, key) => {
+    // 每个键独立匹配，不沿用 g / y 标志带来的游标。
+    regex.lastIndex = 0;
     if (regex.test(key)) {
       cacheStore.delete(key);
     }

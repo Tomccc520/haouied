@@ -19,7 +19,7 @@ export const NOT_FOUND_HEADING = '页面不存在';
  * @returns 自指向 canonical 地址
  */
 export const buildNotFoundCanonical = (pathname: string, origin = ''): string => {
-  const normalizedPath = String(pathname || '/').trim() || '/';
+  const normalizedPath = String(pathname || '/').split(/[?#]/, 1)[0].trim() || '/';
   const safePath = normalizedPath.startsWith('/') ? normalizedPath : `/${normalizedPath}`;
   const normalizedOrigin = String(origin || '').trim().replace(/\/+$/, '');
   return normalizedOrigin ? `${normalizedOrigin}${safePath}` : safePath;

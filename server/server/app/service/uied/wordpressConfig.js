@@ -68,7 +68,10 @@ class WordpressConfigService extends Service {
    * @return {string} 缓存键
    */
   buildPostsCacheKey(options = {}) {
-    return [
+    // 自动兜底、指定来源和严格诊断有不同返回语义，缓存与并发任务都要隔离。
+    return JSON.stringify([
+      String(options.source || 'auto'),
+      Boolean(options.strict),
       String(options.sourceMode || 'uied_latest'),
       String(options.period || 'all'),
       Number(options.categoryId || 0),
@@ -79,7 +82,7 @@ class WordpressConfigService extends Service {
       String(options.orderBy || 'date'),
       String(options.order || 'desc'),
       String(options.search || ''),
-    ].join('|');
+    ]);
   }
 
   /**
@@ -1380,7 +1383,7 @@ class WordpressConfigService extends Service {
       order: String(order || 'desc').trim().toLowerCase() === 'asc' ? 'asc' : 'desc',
       search: String(search || '').trim(),
     };
-    const cacheKey = this.buildPostsCacheKey(fetchOptions);
+    const cacheKey = this.buildPostsCacheKey({ ...fetchOptions, source: normalizedSource, strict });
     const stores = this.getPostsRuntimeStores();
     const cached = stores.cache.get(cacheKey);
 

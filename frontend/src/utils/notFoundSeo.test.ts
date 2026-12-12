@@ -7,6 +7,7 @@
  * @createDate 2026.10.05
  */
 
+import * as fc from 'fast-check';
 import { describe, expect, it } from '@jest/globals';
 import {
   buildNotFoundCanonical,
@@ -15,6 +16,16 @@ import {
 } from './notFoundSeo';
 
 describe('不存在页面 SEO', () => {
+  it('0e5a5d32 三类不存在页面保留路径并去掉查询和片段', () => {
+    fc.assert(fc.property(fc.constantFrom('website', 'article', 'category'), fc.nat(), fc.string(),
+      (kind, id, extra) => {
+        const path = '/' + kind + '/' + id;
+        expect(buildNotFoundCanonical(path + '?' + extra + '#more', 'https://example.test/'))
+          .toBe('https://example.test' + path);
+        expect(buildNotFoundCanonical(path.slice(1) + '#' + extra)).toBe(path);
+      }), { seed: 20261212, numRuns: 200 });
+  });
+
   it.each([
     '/website/99999999',
     '/article/not-found-qa',

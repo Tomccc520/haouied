@@ -93,6 +93,10 @@ export function useDebouncedSearch<T>(
 
   // 用于跟踪最新的请求，避免竞态条件
   const latestRequestRef = useRef<number>(0);
+  const immediateQuery = useRef<string | null>(null);
+  // 内联函数会随渲染重新创建，更新函数引用不应重新启动定时器。
+  const searchRef = useRef(searchFn);
+  useEffect(() => { searchRef.current = searchFn; }, [searchFn]);
   // 防抖定时器
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -116,7 +120,7 @@ export function useDebouncedSearch<T>(
     setError(null);
 
     try {
-      const data = await searchFn(trimmedQuery);
+      const data = await searchRef.current(trimmedQuery);
       
       // 只有当这是最新的请求时才更新结果
       if (requestId === latestRequestRef.current) {
@@ -135,7 +139,7 @@ export function useDebouncedSearch<T>(
         setLoading(false);
       }
     }
-  }, [searchFn, minChars, enabled]);
+  }, [minChars, enabled]);
 
   /**
    * 防抖搜索
@@ -146,11 +150,17 @@ export function useDebouncedSearch<T>(
       clearTimeout(debounceTimerRef.current);
     }
 
+    // 立即检索已经发出该请求，本次状态同步不再安排同词的延迟任务。
+    const immediate = immediateQuery.current;
+    immediateQuery.current = null;
+    if (immediate === query && enabled) return;
+    const requestId = ++latestRequestRef.current;
     const trimmedQuery = query.trim();
 
     // 如果查询为空，立即清空结果
-    if (!trimmedQuery || trimmedQuery.length < minChars) {
+    if (!enabled || !trimmedQuery || trimmedQuery.length < minChars) {
       setResults([]);
+      setError(null);
       setLoading(false);
       setIsDebouncing(false);
       return;
@@ -158,10 +168,6 @@ export function useDebouncedSearch<T>(
 
     // 设置防抖状态
     setIsDebouncing(true);
-
-    // 创建新的请求ID
-    const requestId = Date.now();
-    latestRequestRef.current = requestId;
 
     // 设置防抖定时器
     debounceTimerRef.current = setTimeout(() => {
@@ -175,7 +181,7 @@ export function useDebouncedSearch<T>(
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [query, delay, minChars, executeSearch]);
+  }, [query, delay, minChars, executeSearch, enabled]);
 
   /**
    * 立即执行搜索（跳过防抖）
@@ -187,14 +193,10 @@ export function useDebouncedSearch<T>(
     }
     setIsDebouncing(false);
 
-    // 更新查询词
+    immediateQuery.current = query === searchQuery ? null : searchQuery;
     setQuery(searchQuery);
-
-    // 创建新的请求ID并立即执行
-    const requestId = Date.now();
-    latestRequestRef.current = requestId;
-    await executeSearch(searchQuery, requestId);
-  }, [executeSearch]);
+    await executeSearch(searchQuery, ++latestRequestRef.current);
+  }, [executeSearch, query]);
 
   /**
    * 清除搜索结果
@@ -205,6 +207,8 @@ export function useDebouncedSearch<T>(
       clearTimeout(debounceTimerRef.current);
     }
     
+    ++latestRequestRef.current;
+    immediateQuery.current = null;
     setQuery('');
     setResults([]);
     setLoading(false);

@@ -9,6 +9,8 @@
  */
 
 import * as fc from 'fast-check';
+import { act, renderHook } from '@testing-library/react';
+import { useDebouncedSearch } from './useDebouncedSearch';
 
 /**
  * Property Tests for Search Functionality
@@ -255,132 +257,54 @@ describe('Search Functionality - Property Tests', () => {
     });
   });
 
-  describe('Property 7: 防抖请求合并', () => {
-    /**
-     * 模拟防抖函数
-     */
-    const createDebouncer = (delay: number) => {
-      let timeoutId: NodeJS.Timeout | null = null;
-      let callCount = 0;
-      const calls: string[] = [];
-      
-      return {
-        debounce: (value: string, callback: (v: string) => void) => {
-          calls.push(value);
-          if (timeoutId) {
-            clearTimeout(timeoutId);
-          }
-          timeoutId = setTimeout(() => {
-            callCount++;
-            callback(value);
-          }, delay);
-        },
-        getCallCount: () => callCount,
-        getCalls: () => calls,
-        clear: () => {
-          if (timeoutId) {
-            clearTimeout(timeoutId);
-            timeoutId = null;
-          }
-        },
-      };
-    };
+  describe('真实防抖 Hook', () => {
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
 
-    /**
-     * Property 7.1: 防抖时间窗口内的多次调用只触发一次实际请求
-     */
-    test('防抖时间窗口内的多次调用只触发一次实际请求', async () => {
-      await fc.assert(
-        fc.asyncProperty(
-          debounceDelayArb,
-          fc.array(searchKeywordArb, { minLength: 2, maxLength: 5 }),
-          async (delay, keywords) => {
-            const debouncer = createDebouncer(delay);
-            let executedValue = '';
-            
-            // 快速连续调用（在防抖时间窗口内）
-            for (const keyword of keywords) {
-              debouncer.debounce(keyword, (v) => {
-                executedValue = v;
-              });
-            }
-            
-            // 等待防抖完成
-            await new Promise(resolve => setTimeout(resolve, delay + 50));
-            
-            // 验证：只有最后一个值被执行
-            expect(debouncer.getCallCount()).toBe(1);
-            expect(executedValue).toBe(keywords[keywords.length - 1]);
-            
-            debouncer.clear();
-          }
-        ),
-        { numRuns: 50 }
-      );
-    }, 30000);
+    test('窗口内只执行最后一次，跨窗口分别执行，清除可取消定时器', async () => {
+      await fc.assert(fc.asyncProperty(debounceDelayArb, fc.integer({ min: 2, max: 6 }), async (delay, count) => {
+        const searchFn = jest.fn(async (value: string) => [value]);
+        const hook = renderHook(() => useDebouncedSearch({ delay, searchFn: input => searchFn(input) }));
+        try {
+          for (let i = 1; i <= count; i++) act(() => hook.result.current.setQuery(String(i)));
+          await act(async () => { jest.advanceTimersByTime(delay - 1); });
+          expect(searchFn).not.toHaveBeenCalled();
+          await act(async () => { jest.advanceTimersByTime(1); });
+          expect(searchFn).toHaveBeenCalledWith(String(count));
+          act(() => hook.result.current.setQuery('next'));
+          await act(async () => { jest.advanceTimersByTime(delay); });
+          expect(hook.result.current.results).toEqual(['next']);
+          act(() => hook.result.current.setQuery('cancel'));
+          act(() => hook.result.current.clear());
+          await act(async () => { jest.advanceTimersByTime(delay); });
+          expect(searchFn).toHaveBeenCalledTimes(2);
+        } finally {
+          hook.unmount();
+        }
+      }), { seed: 20261212, numRuns: 100, includeErrorInReport: true });
+    });
 
-    /**
-     * Property 7.2: 超过防抖时间窗口的调用应该分别触发
-     */
-    test('超过防抖时间窗口的调用应该分别触发', async () => {
-      await fc.assert(
-        fc.asyncProperty(
-          fc.integer({ min: 50, max: 100 }), // 较短的防抖时间
-          fc.array(searchKeywordArb, { minLength: 2, maxLength: 3 }),
-          async (delay, keywords) => {
-            const debouncer = createDebouncer(delay);
-            const executedValues: string[] = [];
-            
-            // 每次调用之间等待超过防抖时间
-            for (const keyword of keywords) {
-              debouncer.debounce(keyword, (v) => {
-                executedValues.push(v);
-              });
-              await new Promise(resolve => setTimeout(resolve, delay + 50));
-            }
-            
-            // 验证：每个调用都被执行
-            expect(debouncer.getCallCount()).toBe(keywords.length);
-            expect(executedValues).toEqual(keywords);
-            
-            debouncer.clear();
-          }
-        ),
-        { numRuns: 30 }
-      );
-    }, 30000);
-
-    /**
-     * Property 7.3: 清除防抖应该取消待执行的回调
-     */
-    test('清除防抖应该取消待执行的回调', async () => {
-      await fc.assert(
-        fc.asyncProperty(
-          debounceDelayArb,
-          searchKeywordArb,
-          async (delay, keyword) => {
-            const debouncer = createDebouncer(delay);
-            let executed = false;
-            
-            // 调用防抖
-            debouncer.debounce(keyword, () => {
-              executed = true;
-            });
-            
-            // 立即清除
-            debouncer.clear();
-            
-            // 等待超过防抖时间
-            await new Promise(resolve => setTimeout(resolve, delay + 50));
-            
-            // 验证：回调没有被执行
-            expect(executed).toBe(false);
-            expect(debouncer.getCallCount()).toBe(0);
-          }
-        ),
-        { numRuns: 50 }
-      );
-    }, 30000);
+    test('同毫秒发起立即检索，旧回执不能覆盖新值或清空操作，也不能重复发送', async () => {
+      await fc.assert(fc.asyncProperty(fc.boolean(), fc.boolean(), async (clear, fail) => {
+        let resolve!: (data: string[]) => void;
+        let reject!: (error: Error) => void;
+        const pending = new Promise<string[]>((ok, bad) => { resolve = ok; reject = bad; });
+        const searchFn = jest.fn(async (value: string) => value === 'old' ? pending : [value]);
+        const hook = renderHook(() => useDebouncedSearch({ searchFn }));
+        try {
+          act(() => { void hook.result.current.searchImmediately('old'); });
+          await act(async () => { await hook.result.current.searchImmediately('new'); });
+          if (clear) act(() => hook.result.current.clear());
+          await act(async () => { if (fail) reject(new Error('旧错误')); else resolve(['old']); });
+          expect(hook.result.current.results).toEqual(clear ? [] : ['new']);
+          expect(hook.result.current.error).toBeNull();
+          await act(async () => { jest.advanceTimersByTime(300); });
+          expect(searchFn).toHaveBeenCalledTimes(2);
+        } finally {
+          hook.unmount();
+        }
+      }), { seed: 20261212, numRuns: 12, includeErrorInReport: true });
+    });
   });
 
   describe('Highlight Functionality', () => {

@@ -10,152 +10,80 @@
 
 import * as fc from 'fast-check';
 import type { AxiosError } from 'axios';
-import {
-  RETRY_CONFIG,
-  shouldRetryRequest,
-  withoutRequestRetry,
-  type ExtendedAxiosRequestConfig,
-} from './api';
+import api, { RETRY_CONFIG, getRetryDelay, recordWebsiteClick, shouldRetryRequest, withoutRequestRetry, type ExtendedAxiosRequestConfig } from './api';
 
-/**
- * Property 5: 请求重试幂等性
- * 
- * 验证重试配置的正确性：
- * 1. 只有幂等方法（GET, HEAD, OPTIONS）才会重试
- * 2. 重试次数不超过配置的最大值
- * 3. 重试延迟遵循指数退避策略
- * 
- * **Validates: Requirements 3.4**
- */
+test('69a626ef 点击上报在首个成功渠道停止，未入队才走 keepalive 和普通请求', async () => {
+  const beaconDescriptor = Object.getOwnPropertyDescriptor(navigator, 'sendBeacon');
+  const fetchDescriptor = Object.getOwnPropertyDescriptor(window, 'fetch');
+  const post = jest.spyOn(api, 'post').mockResolvedValue({});
+  try {
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 99999 }), fc.boolean(), fc.boolean(),
+      async (id, sent, ok) => {
+        const beacon = jest.fn().mockReturnValue(sent);
+        const send = jest.fn().mockResolvedValue({ ok });
+        Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: beacon });
+        Object.defineProperty(window, 'fetch', { configurable: true, value: send });
+        post.mockClear();
+        const path = '/websites/' + id + '/click';
+        await recordWebsiteClick('   ');
+        await recordWebsiteClick(' ' + id + ' ');
+        expect(beacon).toHaveBeenCalledTimes(1);
+        expect(beacon).toHaveBeenCalledWith('/api' + path, expect.any(Blob));
+        expect(send).toHaveBeenCalledTimes(Number(!sent));
+        if (!sent) expect(send).toHaveBeenCalledWith('/api' + path, expect.objectContaining({ method: 'POST', keepalive: true }));
+        expect(post).toHaveBeenCalledTimes(Number(!sent && !ok));
+        if (!sent && !ok) expect(post).toHaveBeenCalledWith(path);
+      }), { seed: 20261212, numRuns: 100 });
+  } finally {
+    post.mockRestore();
+    if (beaconDescriptor) Object.defineProperty(navigator, 'sendBeacon', beaconDescriptor);
+    else Reflect.deleteProperty(navigator, 'sendBeacon');
+    if (fetchDescriptor) Object.defineProperty(window, 'fetch', fetchDescriptor);
+    else Reflect.deleteProperty(window, 'fetch');
+  }
+});
 
-describe('API Service - Property Tests', () => {
-  describe('Property 5: 请求重试幂等性', () => {
-    // 幂等方法生成器
-    const idempotentMethodArb = fc.constantFrom('get', 'head', 'options');
-    
-    // 非幂等方法生成器
-    const nonIdempotentMethodArb = fc.constantFrom('post', 'put', 'patch', 'delete');
-    
-    // 可重试状态码生成器
-    const retryableStatusArb = fc.constantFrom(...RETRY_CONFIG.retryableStatuses);
-    
-    // 不可重试状态码生成器
-    const nonRetryableStatusArb = fc.integer({ min: 200, max: 499 })
-      .filter(status => !RETRY_CONFIG.retryableStatuses.includes(status));
-    
-    // 重试次数生成器
-    const retryCountArb = fc.integer({ min: 0, max: 10 });
-
-    test('幂等方法应该在可重试状态码时允许重试', () => {
-      fc.assert(
-        fc.property(
-          idempotentMethodArb,
-          retryableStatusArb,
-          (method, status) => {
-            // 验证配置中包含该方法
-            expect(RETRY_CONFIG.retryableMethods).toContain(method);
-            // 验证配置中包含该状态码
-            expect(RETRY_CONFIG.retryableStatuses).toContain(status);
+describe('5077a39d 真实重试决策', () => {
+  test('穷举请求方法、临时错误、取消、重试次数和禁用标记', () => {
+    for (const method of ['GET', 'head', 'options', 'post', 'put', 'patch', 'delete']) {
+      for (const status of [0, 200, 400, 403, 404, 408, 429, 500, 502, 503, 504]) {
+        for (const count of [0, 1, 2, 3]) {
+          for (const disabled of [false, true]) {
+            for (const canceled of [false, true]) {
+              const error = { code: canceled ? 'ERR_CANCELED' : 'ECONNABORTED',
+                response: status ? { status } : undefined } as AxiosError;
+              const config = { method, _retryCount: count };
+              const request = disabled ? withoutRequestRetry(config) : config;
+              const allowed = !disabled && !canceled && count < 2 && ['GET', 'head', 'options'].includes(method)
+                && [0, 408, 502, 503, 504].includes(status);
+              expect(shouldRetryRequest(error, request as ExtendedAxiosRequestConfig)).toBe(allowed);
+            }
           }
-        ),
-        { numRuns: 100 }
-      );
-    });
+        }
+      }
+    }
+  });
 
-    test('非幂等方法不应该在重试方法列表中', () => {
-      fc.assert(
-        fc.property(
-          nonIdempotentMethodArb,
-          (method) => {
-            // 非幂等方法不应该在可重试方法列表中
-            expect(RETRY_CONFIG.retryableMethods).not.toContain(method);
-          }
-        ),
-        { numRuns: 100 }
-      );
-    });
+  test('生成式验证未列出状态不触发重试，重试延迟倍增且上限为两次', () => {
+    expect(RETRY_CONFIG.maxRetries).toBe(2);
+    expect(getRetryDelay(0)).toBe(1000);
+    fc.assert(fc.property(fc.integer({ min: 100, max: 599 }), fc.integer({ min: 0, max: 10 }), (status, n) => {
+      const error = { response: { status } } as AxiosError;
+      expect(shouldRetryRequest(error, { method: 'get' } as ExtendedAxiosRequestConfig))
+        .toBe([408, 502, 503, 504].includes(status));
+      expect(getRetryDelay(n + 1)).toBe(2 * getRetryDelay(n));
+    }), { seed: 20261212, numRuns: 300 });
+  });
 
-    test('重试延迟应该遵循指数退避策略', () => {
-      fc.assert(
-        fc.property(
-          retryCountArb,
-          (retryCount) => {
-            // 计算预期延迟
-            const expectedDelay = RETRY_CONFIG.retryDelay * Math.pow(2, retryCount);
-            const actualDelay = RETRY_CONFIG.retryDelay * Math.pow(2, retryCount);
-            
-            // 验证延迟计算正确
-            expect(actualDelay).toBe(expectedDelay);
-            
-            // 验证延迟随重试次数增加
-            const previousDelay = RETRY_CONFIG.retryDelay * Math.pow(2, Math.max(retryCount - 1, 0));
-            expect(retryCount === 0 || actualDelay > previousDelay).toBe(true);
-          }
-        ),
-        { numRuns: 100 }
-      );
-    });
-
-    test('最大重试次数应该是正整数', () => {
-      expect(RETRY_CONFIG.maxRetries).toBeGreaterThan(0);
-      expect(Number.isInteger(RETRY_CONFIG.maxRetries)).toBe(true);
-    });
-
-    test('基础重试延迟应该是正数', () => {
-      expect(RETRY_CONFIG.retryDelay).toBeGreaterThan(0);
-    });
-
-    test('非关键请求可以显式禁用自动重试', () => {
-      const config = withoutRequestRetry({ method: 'get', url: '/wordpress/posts' });
-      const networkError = { code: 'ECONNABORTED' } as AxiosError;
-
-      expect(config._disableRetry).toBe(true);
-      expect(
-        shouldRetryRequest(networkError, config as unknown as ExtendedAxiosRequestConfig)
-      ).toBe(false);
-    });
-
-    test('主动取消的请求不应进入重试', () => {
-      const canceledError = { code: 'ERR_CANCELED' } as AxiosError;
-      const config = { method: 'get', _retryCount: 0 } as unknown as ExtendedAxiosRequestConfig;
-
-      expect(shouldRetryRequest(canceledError, config)).toBe(false);
-    });
-
-    test('可重试状态码应该都是服务器错误或特定客户端错误', () => {
-      fc.assert(
-        fc.property(
-          retryableStatusArb,
-          (status) => {
-            // 可重试状态码应该是 408(超时), 429(限流), 或 5xx(服务器错误)
-            const isTimeout = status === 408;
-            const isRateLimited = status === 429;
-            const isServerError = status >= 500 && status < 600;
-            
-            expect(isTimeout || isRateLimited || isServerError).toBe(true);
-          }
-        ),
-        { numRuns: 100 }
-      );
-    });
-
-    test('对于任意重试次数，延迟应该是有限的正数', () => {
-      fc.assert(
-        fc.property(
-          fc.integer({ min: 0, max: RETRY_CONFIG.maxRetries }),
-          (retryCount) => {
-            const delay = RETRY_CONFIG.retryDelay * Math.pow(2, retryCount);
-            
-            // 延迟应该是有限的正数
-            expect(Number.isFinite(delay)).toBe(true);
-            expect(delay).toBeGreaterThan(0);
-            
-            // 延迟不应该超过合理范围（比如1分钟）
-            expect(delay).toBeLessThanOrEqual(60000);
-          }
-        ),
-        { numRuns: 100 }
-      );
-    });
+  test('真实请求拦截器去重 API 前缀，兼容旧设置路径并保留嵌套查询', async () => {
+    await fc.assert(fc.asyncProperty(fc.constantFrom('/api/uied/setting/public', '/uied/setting/public', '/api/settings/public'),
+      fc.nat(), async (path, value) => {
+        const suffix = '?return=/article?item=' + value;
+        const response = await api.get(path + suffix, {
+          baseURL: '/api',
+          adapter: async config => ({ data: config.url, config, headers: {}, status: 200, statusText: 'OK' }),
+        });
+        expect(response.data).toBe('/settings/public' + suffix);
+      }), { seed: 20261212, numRuns: 100 });
   });
 });

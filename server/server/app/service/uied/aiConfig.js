@@ -626,8 +626,9 @@ class AiConfigService extends Service {
    */
   hasAiConfigAdvancedPayload(payload = {}) {
     const source = payload && typeof payload === 'object' ? payload : {};
+    // 控制器会给未提交的字段补 undefined。显式关闭、清空和零预算仍需写入。
     return [ 'modelPreset', 'reasoningEnabled', 'reasoningModel', 'thinkingBudget' ]
-      .some(key => Object.prototype.hasOwnProperty.call(source, key));
+      .some(key => Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined);
   }
 
   /**

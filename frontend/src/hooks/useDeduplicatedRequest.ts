@@ -17,12 +17,6 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 const pendingRequests = new Map<string, Promise<unknown>>();
 
 /**
- * 请求订阅者计数
- * 用于跟踪每个请求有多少个组件在等待
- */
-const subscriberCount = new Map<string, number>();
-
-/**
  * useDeduplicatedRequest Hook 配置选项
  */
 export interface UseDeduplicatedRequestOptions<T> {
@@ -57,26 +51,6 @@ export interface UseDeduplicatedRequestReturn<T> {
 }
 
 /**
- * 增加订阅者计数
- */
-const incrementSubscribers = (key: string): void => {
-  const count = subscriberCount.get(key) || 0;
-  subscriberCount.set(key, count + 1);
-};
-
-/**
- * 减少订阅者计数
- */
-const decrementSubscribers = (key: string): void => {
-  const count = subscriberCount.get(key) || 0;
-  if (count <= 1) {
-    subscriberCount.delete(key);
-  } else {
-    subscriberCount.set(key, count - 1);
-  }
-};
-
-/**
  * 获取当前进行中的请求数量
  */
 export const getPendingRequestCount = (): number => {
@@ -95,45 +69,26 @@ export const getPendingRequestKeys = (): string[] => {
  */
 export const clearPendingRequests = (): void => {
   pendingRequests.clear();
-  subscriberCount.clear();
 };
 
 /**
  * 执行去重请求
  * 如果相同key的请求正在进行中，则复用该请求
  */
-const executeDeduplicatedRequest = async <T>(
+export const executeDeduplicatedRequest = async <T>(
   key: string,
   fetcher: () => Promise<T>
 ): Promise<{ data: T; isReused: boolean }> => {
-  // 检查是否有进行中的相同请求
-  const existingRequest = pendingRequests.get(key);
-  if (existingRequest) {
-    // 复用已有请求
-    incrementSubscribers(key);
-    try {
-      const data = await existingRequest as T;
-      return { data, isReused: true };
-    } finally {
-      decrementSubscribers(key);
-    }
-  }
+  const existing = pendingRequests.get(key);
+  if (existing) return { data: await existing as T, isReused: true };
 
-  // 创建新请求
-  const requestPromise = fetcher();
-  pendingRequests.set(key, requestPromise);
-  incrementSubscribers(key);
-
+  const request = fetcher();
+  pendingRequests.set(key, request);
   try {
-    const data = await requestPromise;
-    return { data, isReused: false };
+    return { data: await request, isReused: false };
   } finally {
-    // 请求完成后清理
-    decrementSubscribers(key);
-    // 只有当没有其他订阅者时才删除请求
-    if (!subscriberCount.has(key)) {
-      pendingRequests.delete(key);
-    }
+    // 订阅者已持有 Promise。只允许创建者清除自己的记录，保留清空后同键的新任务。
+    if (pendingRequests.get(key) === request) pendingRequests.delete(key);
   }
 };
 
