@@ -13,6 +13,12 @@ module.exports = app => {
   router.all('/api/system/login', controller.system.login);
   router.all('/api/system/login/captcha', controller.system.loginCaptcha);
   router.all('/api/system/logout', controller.system.logout);
+  router.post('/api/system/ops/browser/start', controller.system.opsCli.start);
+  router.post('/api/system/ops/browser/decide', controller.system.opsCli.decide);
+  router.post('/api/system/ops/browser/exchange', controller.system.opsCli.exchange);
+  router.get('/api/system/ops/session', controller.system.opsCli.session);
+  router.post('/api/system/ops/revoke', controller.system.opsCli.revoke);
+  router.post('/api/system/ops/logout', controller.system.opsCli.logout);
   router.all('/api/system/menu/route', controller.system.menusRoute);
   router.all('/api/common/index/console', controller.system.console);
   router.all('/api/common/index/config', controller.system.configInfo);

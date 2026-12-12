@@ -35,6 +35,14 @@ export const constantRoutes: Array<RouteRecordRaw> = [
         component: () => import('@/views/account/login.vue')
     },
     {
+        path: '/ops-cli/authorize',
+        component: () => import('@/views/account/ops-cli-authorize.vue'),
+        meta: {
+            title: '授权运营 CLI',
+            hideTab: true
+        }
+    },
+    {
         path: '/user',
         component: LAYOUT,
         children: [
@@ -44,6 +52,14 @@ export const constantRoutes: Array<RouteRecordRaw> = [
                 component: () => import('@/views/user/setting.vue'),
                 meta: {
                     title: '个人设置'
+                }
+            },
+            {
+                path: 'ops-cli',
+                name: 'ops-cli-guide',
+                component: () => import('@/views/user/ops-cli.vue'),
+                meta: {
+                    title: '运营 CLI'
                 }
             }
         ]

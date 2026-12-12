@@ -1,17 +1,20 @@
 <!--
+/**
+ * @copyright Tomda (https://www.tomda.top)
+ * @copyright UIED技术团队 (https://fsuied.com)
+ * @author UIED技术团队
+ * @createDate 2026-12-12
  * @file views/uied/website/index.vue
  * @description UIED 网站管理列表页面
- * @author Tomda
- * @copyright 版权所有 (c) 2026 UIED技术团队
- * @website https://fsuied.com
  * @license MIT
  * @version 3.1.0 - 增加前端路径快捷查看列
+ */
 -->
 <template>
     <div class="website-lists">
         <el-card class="!border-none" shadow="never">
             <el-alert
-                title="筛选提示：支持多状态 + 多标记组合筛选；草稿支持前端预览（自动带 preview 参数）。"
+                title="支持同时按多个状态和标记筛选。点击草稿的预览按钮，可在后台查看详情。"
                 type="info"
                 :closable="false"
                 class="mb-4"
@@ -315,7 +318,9 @@
                 </el-table-column>
                 <el-table-column label="前端路径" min-width="180" show-overflow-tooltip>
                     <template #default="{ row }">
+                        <span v-if="isDraftWebsite(row)">草稿尚未公开</span>
                         <a
+                            v-else
                             :href="getFrontendUrl(row)"
                             target="_blank"
                             class="text-primary hover:underline"
@@ -327,15 +332,9 @@
                 </el-table-column>
                 <el-table-column label="前端" width="80" align="center">
                     <template #default="{ row }">
-                        <a
-                            :href="getFrontendUrl(row)"
-                            target="_blank"
-                            @click.prevent="handleOpenFrontendLink(row)"
-                        >
-                            <el-button type="primary" link size="small">
-                                {{ isDraftWebsite(row) ? '预览' : '查看' }}
-                            </el-button>
-                        </a>
+                        <el-button type="primary" link size="small" @click="handleOpenFrontendLink(row)">
+                            {{ isDraftWebsite(row) ? '预览' : '查看' }}
+                        </el-button>
                     </template>
                 </el-table-column>
                 <el-table-column label="点击量" width="90">
@@ -435,7 +434,11 @@
                             </div>
                         </div>
                         <div class="website-detail-hero__actions">
-                            <el-button type="primary" @click="handleOpenFrontendLink(websiteDetailData)">
+                            <el-button
+                                v-if="!isDraftWebsite(websiteDetailData)"
+                                type="primary"
+                                @click="handleOpenFrontendLink(websiteDetailData)"
+                            >
                                 打开前端页
                             </el-button>
                             <el-button plain @click="handleOpenWebsiteUrl(websiteDetailData)">
@@ -455,7 +458,7 @@
                                 {{ websiteDetailData.url || '-' }}
                             </a>
                         </div>
-                        <div class="website-detail-link-card__item">
+                        <div v-if="!isDraftWebsite(websiteDetailData)" class="website-detail-link-card__item">
                             <span>前端路径</span>
                             <a
                                 :href="getFrontendUrl(websiteDetailData)"
@@ -686,6 +689,11 @@
                         <div class="text-xs text-tx-secondary mt-2">
                             导入规则：自动检测重复主域名，默认仅提醒并继续导入。
                         </div>
+                        <UrlSeparatorNotice
+                            v-model="batchImportForm.urlsText"
+                            batch
+                            :disabled="batchImportLoading"
+                        />
                     </el-form-item>
                     <el-form-item label="发布状态">
                         <el-radio-group
@@ -994,6 +1002,7 @@ import {
 } from '@/api/uied'
 import { usePaging } from '@/hooks/usePaging'
 import feedback from '@/utils/feedback'
+import UrlSeparatorNotice from './UrlSeparatorNotice.vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { onActivated } from 'vue'
 
@@ -1010,17 +1019,16 @@ const getFrontendBaseUrl = () =>
 
 const FRONTEND_BASE_URL = getFrontendBaseUrl()
 /**
- * 判断是否草稿网站，草稿前端链接自动附加 preview=1。
+ * 判断是否草稿网站，草稿在后台详情抽屉预览。
  */
 const isDraftWebsite = (row: any) => String(row?.status || '').trim().toLowerCase() === 'draft'
 
 /**
- * 生成前端详情路径：草稿自动附加 preview 参数。
+ * 生成网站公开详情路径。
  */
 const getFrontendPath = (row: any) => {
     const path = row.slug || row.id
-    const previewSuffix = isDraftWebsite(row) ? '?preview=1' : ''
-    return `/website/${path}${previewSuffix}`
+    return `/website/${path}`
 }
 
 /**
@@ -1076,17 +1084,20 @@ const handleOpenWebsiteUrl = (row: any) => {
 
 /**
  * 后台打开前端详情页：
- * 1. 支持直接预览草稿；
+ * 1. 草稿在登录后的后台预览；
  * 2. 非草稿站点同步写入点击统计，便于后台即时看到浏览量变化。
  */
 const handleOpenFrontendLink = (row: any) => {
+    if (isDraftWebsite(row)) {
+        void handleOpenDetailDrawer(row)
+        return
+    }
     const targetUrl = String(getFrontendUrl(row) || '').trim()
     if (!targetUrl) {
         feedback.msgWarning('前端访问链接生成失败')
         return
     }
     window.open(targetUrl, '_blank', 'noopener,noreferrer')
-    if (isDraftWebsite(row)) return
     const websiteId = Number.parseInt(String(row?.id || 0), 10)
     if (!Number.isInteger(websiteId) || websiteId <= 0) return
     void recordWebsiteClick(websiteId)

@@ -67,6 +67,7 @@
                             <div class="website-url-tools__tip">
                                 获取标题、简介、关键词、标签与 favicon。默认仅填充空字段；“覆盖填充”会覆盖已有值。
                             </div>
+                            <UrlSeparatorNotice v-model="editData.url" :disabled="submitLoading" />
                             <el-alert
                                 v-if="duplicateUrlInfo"
                                 class="mt-2"
@@ -872,6 +873,7 @@ import {
 import configs from '@/config'
 import { getToken } from '@/utils/auth'
 import feedback from '@/utils/feedback'
+import UrlSeparatorNotice from './UrlSeparatorNotice.vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { QuestionFilled, FolderOpened } from '@element-plus/icons-vue'
 import {
@@ -2697,6 +2699,38 @@ const applyWebsiteLengthGuards = (payload: Record<string, any>) => {
     return notices
 }
 
+/** 实际请求规范详情地址，分别提示保存完成与公开可访问。 */
+async function reportWebsitePublication(result: { publication?: { url?: string } }, isDraft: boolean) {
+    if (isDraft) {
+        feedback.msgSuccess('草稿已保存')
+        return
+    }
+    const url = result?.publication?.url
+    if (url) {
+        const controller = new AbortController()
+        const timer = window.setTimeout(() => controller.abort(), 5000)
+        try {
+            const response = await fetch(url, {
+                method: 'HEAD',
+                cache: 'no-store',
+                signal: controller.signal
+            })
+            if (response.status === 200 && response.headers.get('x-uied-website-canonical') === url) {
+                feedback.msgSuccess('网站已保存，公开详情可访问')
+                return
+            }
+        } catch (_error) {
+            // 网络核验失败时保留已保存状态。
+        } finally {
+            window.clearTimeout(timer)
+        }
+        feedback.msgWarning('网站已保存，公开详情待核验')
+        return
+    }
+    feedback.msgSuccess('网站已保存')
+}
+
+/** 保存网站表单并刷新列表。 */
 const handleSubmit = async (mode: SubmitMode = 'publish') => {
     await editFormRef.value?.validate()
     submitLoading.value = true
@@ -2775,14 +2809,12 @@ const handleSubmit = async (mode: SubmitMode = 'publish') => {
         if (lengthGuardNotices.length > 0) {
             feedback.msgWarning(lengthGuardNotices.join('；'))
         }
-        if (editingWebsiteId > 0 || Number(editData.id || 0) > 0) {
-            await uiedWebsiteEdit(submitData)
-            feedback.msgSuccess(mode === 'draft' ? '草稿已保存' : '编辑成功')
-        } else {
-            await uiedWebsiteAdd(submitData)
-            feedback.msgSuccess(mode === 'draft' ? '草稿已创建' : '添加成功')
-            clearWebsiteAddDraftStorage()
-        }
+        const editing = editingWebsiteId > 0 || Number(editData.id || 0) > 0
+        const result = editing
+            ? await uiedWebsiteEdit(submitData)
+            : await uiedWebsiteAdd({ ...submitData, idempotent: true })
+        if (!editing) clearWebsiteAddDraftStorage()
+        await reportWebsitePublication(result, submitData.status === 'draft')
         await goWebsiteListWithRefresh()
     } catch (error: any) {
         feedback.msgError(resolveSubmitErrorMessage(error) || '保存失败')

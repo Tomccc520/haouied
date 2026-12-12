@@ -1,0 +1,19 @@
+{
+  "name": "haouied-ops-cli",
+  "private": true,
+  "version": "1.1.4",
+  "description": "HAO UIED 运营 CLI",
+  "license": "MIT",
+  "bin": {
+    "haouied": "./haouied.mjs"
+  },
+  "files": [
+    "haouied.mjs",
+    "website-ops.mjs",
+    "website-url.mjs",
+    "CONTENT-CLI.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

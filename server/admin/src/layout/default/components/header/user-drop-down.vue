@@ -11,6 +11,9 @@
                 <router-link to="/user/setting">
                     <el-dropdown-item>个人设置</el-dropdown-item>
                 </router-link>
+                <router-link to="/user/ops-cli">
+                    <el-dropdown-item>运营 CLI</el-dropdown-item>
+                </router-link>
                 <el-dropdown-item command="logout">退出登录</el-dropdown-item>
             </el-dropdown-menu>
         </template>

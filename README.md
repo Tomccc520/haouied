@@ -97,6 +97,10 @@ npm --prefix frontend start
 
 安装向导会创建首个管理员账号。示例账号只用于本地演示，首次登录后必须立即修改密码；生产环境不要复用文档、镜像或历史备份中的凭据。
 
+### 对话式内容发布
+
+后台右上角的「运营 CLI」提供安装和授权命令。浏览器确认后，CLI 可按当前账号权限预览并发布导航页面、网址和文章，会话有效 8 小时。显式加 `--apply` 才写入，提交后会检查公开链接。 [运营 CLI 使用说明](scripts/CONTENT-CLI.md)
+
 ## 开源与商业边界
 
 本仓库默认使用 Free 开源模式：`UIED_REQUIRE_PAID_LICENSE_ACTIVATION=false`，不要求授权码即可完成安装，并开放自托管所需的完整功能。许可证中心、Pro / Enterprise 能力矩阵和授权门禁仍保留为可选的商业集成；商业部署可显式设置 `UIED_REQUIRE_PAID_LICENSE_ACTIVATION=true`。仓库不包含生产数据库、上传素材、授权文件或第三方服务密钥。

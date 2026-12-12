@@ -12,6 +12,7 @@ const {
   reqUsernameKey,
   reqNicknameKey,
 } = require('../extend/config');
+const opsCli = require('../util/opsCli');
 
 module.exports = options => {
   // TokenAuth Token认证中间件
@@ -20,6 +21,13 @@ module.exports = options => {
     void options;
     const url = ctx.request.path;
     const auths = normalizeAuthKey(url);
+    const token = extractRequestToken(ctx);
+    const isOps = opsCli.isOpsToken(token);
+    if (isOps && !opsCli.allowsOpsRequest(ctx.method, url)) {
+      ctx.response.status = 403;
+      ctx.body = { code: 403, data: '', message: '运营 CLI 会话不能访问此接口' };
+      return;
+    }
     // 支持前台用户 token 直通指定接口（如前台素材库）
     if (await allowUserTokenPass(ctx, auths)) {
       await next();
@@ -32,14 +40,63 @@ module.exports = options => {
     }
 
     // Token是否为空
-    const token = extractRequestToken(ctx);
     if (!token) {
       ctx.response.status = 403;
       ctx.body = { code: 332, data: '', message: 'token参数为空' };
       return;
     }
 
-    // Token是否过期
+    const session = isOps ? await loadOpsSession(ctx, token) : await loadAdminSession(ctx, token);
+    if (!session) return;
+
+    const { uid, userInfo } = session;
+    ctx.session[reqAdminIdKey] = uid;
+    ctx.session[reqRoleIdKey] = userInfo.role;
+    ctx.session[reqUsernameKey] = userInfo.username;
+    ctx.session[reqNicknameKey] = userInfo.nickname;
+
+    // CLI 和网页共用现有的角色授权。
+    if (matchWhitelist(auths, notAuthUri) || uid === 1) {
+      await next();
+      return;
+    }
+
+    const roleId = userInfo.role;
+    const hExists = await ctx.service.redis.hExists(backstageRolesKey, roleId);
+    if (!hExists) {
+      const roleMenu = await ctx.service.authAdmin.cacheRoleMenusByRoleId(roleId);
+      if (!roleMenu) {
+        ctx.response.status = 403;
+        ctx.body = { code: 500, data: '', message: '系统错误' };
+        return;
+      }
+    }
+
+    const menus = await ctx.service.redis.hGet(backstageRolesKey, roleId);
+    const menusArray = String(menus || '').split(',').filter(Boolean);
+    if (!(menus !== '' && matchPerms(auths, menusArray))) {
+      ctx.response.status = 403;
+      ctx.body = { code: 403, data: '', message: '无相关权限' };
+      return;
+    }
+
+    await next();
+  }
+
+  /** 读取独立运营会话，固定有效期按签发时间计算。 */
+  async function loadOpsSession(ctx, token) {
+    const session = await opsCli.authenticate(ctx.app.redis, ctx.model.SystemAuthAdmin, token);
+    if (!session) {
+      ctx.response.status = 403;
+      ctx.body = { code: 333, data: '', message: '运营 CLI 会话已过期或已撤销' };
+      return null;
+    }
+    ctx.state.opsCli = session;
+    return { uid: Number(session.admin.id), userInfo: session.admin };
+  }
+
+  /** 读取后台网页会话，沿用原有管理员缓存和滚动续期。 */
+  async function loadAdminSession(ctx, token) {
     const tokenKey = backstageTokenKey + token;
     const exist = await ctx.service.redis.exists(tokenKey);
     if (exist < 0) {
@@ -55,7 +112,7 @@ module.exports = options => {
     // 用户信息缓存
     const uidStr = await ctx.service.redis.get(tokenKey);
     const uid = uidStr === '' ? 0 : parseInt(uidStr, 10);
-    if (isNaN(uid)) {
+    if (!Number.isInteger(uid) || uid < 1) {
       ctx.response.status = 403;
       ctx.body = { code: 333, data: '', message: 'token参数无效' };
       return;
@@ -76,7 +133,7 @@ module.exports = options => {
 
     // 校验用户被删除
     const userInfo = JSON.parse(await ctx.service.redis.hGet(backstageManageKey, uidStr));
-    if (userInfo.is_delete === 1) {
+    if (!userInfo || userInfo.is_delete === 1) {
       await ctx.service.redis.del(tokenKey);
       await ctx.service.redis.hDel(backstageManageKey, uidStr);
       ctx.response.status = 403;
@@ -97,41 +154,7 @@ module.exports = options => {
       ctx.service.redis.expire(tokenKey, 7200);
     }
 
-    // 单次请求信息保存
-    ctx.session[reqAdminIdKey] = uid;
-    ctx.session[reqRoleIdKey] = userInfo.role;
-    ctx.session[reqUsernameKey] = userInfo.username;
-    ctx.session[reqNicknameKey] = userInfo.nickname;
-
-    // 免权限验证接口
-    if (matchWhitelist(auths, notAuthUri) || uid === 1) {
-      await next();
-      return;
-    }
-
-    // 校验角色权限是否存在
-    const roleId = userInfo.role;
-    const hExists = await ctx.service.redis.hExists(backstageRolesKey, roleId);
-    if (!hExists) {
-      // 缓存角色菜单
-      const roleMenu = await ctx.service.authAdmin.cacheRoleMenusByRoleId(roleId);
-      if (!roleMenu) {
-        ctx.response.status = 403;
-        ctx.body = { code: 500, data: '', message: '系统错误' };
-        return;
-      }
-    }
-
-    // 验证是否有权限操作
-    const menus = await ctx.service.redis.hGet(backstageRolesKey, roleId);
-    const menusArray = String(menus || '').split(',').filter(Boolean);
-    if (!(menus !== '' && matchPerms(auths, menusArray))) {
-      ctx.response.status = 403;
-      ctx.body = { code: 403, data: '', message: '无相关权限' };
-      return;
-    }
-
-    await next();
+    return { uid, userInfo };
   }
 
   /**
