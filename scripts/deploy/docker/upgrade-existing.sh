@@ -176,7 +176,11 @@ backup_current_release() {
   [[ ! -d "$SITE_ROOT/admin" ]] || rsync -a "$SITE_ROOT/admin/" "$BACKUP_DIR/admin/"
   sync_backend_tree "$BACKEND_DIR" "$BACKUP_DIR/backend"
   docker inspect "$CONTAINER_NAME" > "$BACKUP_DIR/uied-api.inspect.json"
-  docker logs --tail 300 "$CONTAINER_NAME" > "$BACKUP_DIR/uied-api.log" 2>&1 || true
+  # 日志用于排障，Docker 日志读取卡住时仍应继续升级。
+  if ! command -v timeout >/dev/null 2>&1 \
+    || ! timeout -k 2s 10s docker logs --tail 300 "$CONTAINER_NAME" > "$BACKUP_DIR/uied-api.log" 2>&1; then
+    echo "未能完整读取容器日志，继续升级。" >&2
+  fi
   printf '%s\n' "$BACKUP_DIR" > "$SITE_ROOT/shared/last-backup-path"
   echo "备份目录: $BACKUP_DIR"
 }
@@ -270,9 +274,13 @@ main() {
   trap handle_deployment_error ERR
   DEPLOYMENT_STARTED=1
   sync_backend_tree "$SOURCE_ROOT/server/server" "$BACKEND_DIR"
+  deploy_static_files
+  # 老容器仅挂载后端目录，将线上前台入口一并交给详情页服务。
+  if [[ -f "$WEB_DIR/index.html" ]]; then
+    install -m 0644 "$WEB_DIR/index.html" "$BACKEND_DIR/website-shell.html"
+  fi
   docker restart "$CONTAINER_NAME" >/dev/null
   verify_backend
-  deploy_static_files
   DEPLOYMENT_STARTED=0
   trap - ERR
   echo "UIED-NAV v$VERSION 原地安全升级完成：未重建镜像，未执行 npm install。"

@@ -11,6 +11,7 @@
 'use strict';
 
 const Service = require('egg').Service;
+const schema = require('../../util/navigationSchema');
 const NAVIGATION_PAGE_SLUGS = [ 'uiux', 'ai', 'design', '3d', 'ecommerce', 'interior', 'font' ];
 const SYSTEM_PAGE_SLUGS = [ 'hot', 'daily-hot', 'daily-new', 'rankings', 'mcp', 'figma', 'articles', 'search', 'submit' ];
 const NAVIGATION_PAGE_TYPE_SET = new Set([ 'navigation', 'nav', 'channel', 'home' ]);
@@ -133,114 +134,10 @@ class PageService extends Service {
   }
 
   /**
-   * 确保页面表存在 show_banner 字段，避免历史库未打补丁导致查询报错。
-   */
-  async ensureShowBannerColumn() {
-    if (this._showBannerColumnReady) return;
-    const { app, ctx } = this;
-    try {
-      await app.model.query(
-        'ALTER TABLE `uied_page` ADD COLUMN `show_banner` tinyint(1) unsigned NOT NULL DEFAULT 1 COMMENT \'是否显示Banner\' AFTER `search_enabled`',
-        { type: app.Sequelize.QueryTypes.RAW }
-      );
-    } catch (error) {
-      const message = String(error?.message || '');
-      if (!/Duplicate column name/i.test(message)) {
-        ctx.logger.warn('[uied.page] 自动补齐 show_banner 字段失败，请手动执行 SQL 补丁: %s', message);
-      }
-    }
-    await this.ensureHotSearchConfigColumns();
-    this._showBannerColumnReady = true;
-  }
-
-  /**
-   * 确保页面表存在热门搜索策略字段，避免历史库未执行补丁导致配置丢失。
-   */
-  async ensureHotSearchConfigColumns() {
-    if (this._hotSearchConfigColumnsReady) return;
-    const { app, ctx } = this;
-    const columnPatchList = [
-      {
-        name: 'hot_search_mode',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_mode` varchar(30) NOT NULL DEFAULT 'custom_then_dynamic' COMMENT '热门搜索模式: custom_only/dynamic_only/custom_then_dynamic' AFTER `hot_search_tags`",
-      },
-      {
-        name: 'hot_search_fixed_count',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_fixed_count` int unsigned NOT NULL DEFAULT 4 COMMENT '固定词数量' AFTER `hot_search_mode`",
-      },
-      {
-        name: 'hot_search_dynamic_count',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_dynamic_count` int unsigned NOT NULL DEFAULT 6 COMMENT '动态补齐数量' AFTER `hot_search_fixed_count`",
-      },
-      {
-        name: 'hot_search_window_days',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_window_days` int unsigned NOT NULL DEFAULT 7 COMMENT '动态热词窗口天数' AFTER `hot_search_dynamic_count`",
-      },
-      {
-        name: 'hot_search_min_score',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_min_score` int unsigned NOT NULL DEFAULT 1 COMMENT '动态热词最低阈值' AFTER `hot_search_window_days`",
-      },
-    ];
-    for (const patch of columnPatchList) {
-      try {
-        await app.model.query(patch.sql, { type: app.Sequelize.QueryTypes.RAW });
-      } catch (error) {
-        const message = String(error?.message || '');
-        if (!/Duplicate column name/i.test(message)) {
-          ctx.logger.warn('[uied.page] 自动补齐 %s 字段失败，请手动执行 SQL 补丁: %s', patch.name, message);
-        }
-      }
-    }
-    this._hotSearchConfigColumnsReady = true;
-  }
-
-  /**
-   * 确保页面表存在动态页区块文案字段，避免历史库未执行补丁时后台保存后前台不生效。
-   */
-  async ensurePageContentCopyColumns() {
-    if (this._pageContentCopyColumnsReady) return;
-    const { app, ctx } = this;
-    const columnPatchList = [
-      {
-        name: 'latest_updates_title',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `latest_updates_title` varchar(120) NOT NULL DEFAULT '最新网站更新' COMMENT '最新网站更新区标题' AFTER `show_hot_recommendations`",
-      },
-      {
-        name: 'latest_updates_more_text',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `latest_updates_more_text` varchar(60) NOT NULL DEFAULT '查看更多' COMMENT '最新网站更新查看更多文案' AFTER `latest_updates_title`",
-      },
-      {
-        name: 'latest_updates_loading_text',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `latest_updates_loading_text` varchar(120) NOT NULL DEFAULT '正在加载最新网站...' COMMENT '最新网站更新加载文案' AFTER `latest_updates_more_text`",
-      },
-      {
-        name: 'latest_updates_empty_text',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `latest_updates_empty_text` varchar(120) NOT NULL DEFAULT '近 7 天暂无更新数据' COMMENT '最新网站更新空状态文案' AFTER `latest_updates_loading_text`",
-      },
-      {
-        name: 'hot_recommendations_title',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_recommendations_title` varchar(80) NOT NULL DEFAULT '热门推荐' COMMENT '热门推荐区标题' AFTER `latest_updates_empty_text`",
-      },
-    ];
-    for (const patch of columnPatchList) {
-      try {
-        await app.model.query(patch.sql, { type: app.Sequelize.QueryTypes.RAW });
-      } catch (error) {
-        const message = String(error?.message || '');
-        if (!/Duplicate column name/i.test(message)) {
-          ctx.logger.warn('[uied.page] 自动补齐 %s 字段失败，请手动执行 SQL 补丁: %s', patch.name, message);
-        }
-      }
-    }
-    this._pageContentCopyColumnsReady = true;
-  }
-
-  /**
    * 获取页面列表（分页）
    */
   async list({ page = 1, pageSize = 20, keyword = '', isActive = '', pageGroup = '' }) {
-    await this.ensureShowBannerColumn();
-    await this.ensurePageContentCopyColumns();
+    await schema.ensurePageColumns(this.ctx);
     const { app } = this;
     const offset = (page - 1) * pageSize;
     const whereSql = [];
@@ -342,8 +239,7 @@ class PageService extends Service {
    * 获取所有页面
    */
   async all() {
-    await this.ensureShowBannerColumn();
-    await this.ensurePageContentCopyColumns();
+    await schema.ensurePageColumns(this.ctx);
     const { app } = this;
     const pages = await app.model.query(
       `SELECT id, name, slug, type, icon, sort as sortOrder
@@ -359,8 +255,7 @@ class PageService extends Service {
    * 获取页面详情
    */
   async detail(id, slug) {
-    await this.ensureShowBannerColumn();
-    await this.ensurePageContentCopyColumns();
+    await schema.ensurePageColumns(this.ctx);
     const { app } = this;
 
     let whereClause = 'is_delete = 0';
@@ -425,8 +320,7 @@ class PageService extends Service {
    * 创建页面
    */
   async add(data) {
-    await this.ensureShowBannerColumn();
-    await this.ensurePageContentCopyColumns();
+    await schema.ensurePageColumns(this.ctx);
     const { app } = this;
     const now = Math.floor(Date.now() / 1000);
     const hotSearchConfig = this.resolveHotSearchConfig(data);
@@ -481,8 +375,7 @@ class PageService extends Service {
    * 更新页面
    */
   async edit(data) {
-    await this.ensureShowBannerColumn();
-    await this.ensurePageContentCopyColumns();
+    await schema.ensurePageColumns(this.ctx);
     const { app } = this;
     const now = Math.floor(Date.now() / 1000);
 

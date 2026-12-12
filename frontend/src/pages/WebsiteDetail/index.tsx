@@ -72,6 +72,7 @@ interface WebsiteDetailData {
   seoKeywords?: string;
   detailContent?: string;
   screenshots?: string | string[];
+  screenshotDetails?: Array<{ url: string; alt?: string; caption?: string }>;
   thumbnail?: string;
   visitBtnText?: string;
   averageRating?: number | null;
@@ -1069,6 +1070,7 @@ const WebsiteDetailPage: React.FC = () => {
 
   // 截图列表
   const screenshots = normalizeScreenshotUrls(website?.screenshots);
+  const screenshotMetadata = new Map((website?.screenshotDetails || []).map(item => [item.url, item]));
 
   // 渲染Markdown内容 (简单处理)
   const renderContent = (content: string) => {
@@ -1206,7 +1208,7 @@ const WebsiteDetailPage: React.FC = () => {
       rows.push({
         src,
         thumbnail: src,
-        alt: `${website.name} 截图 ${index + 1}`,
+        alt: screenshotMetadata.get(item)?.alt || screenshotMetadata.get(item)?.caption || `${website.name} 截图 ${index + 1}`,
       });
     });
     const uniqueRows: Array<{ src: string; thumbnail: string; alt: string }> = [];
@@ -1440,7 +1442,7 @@ const WebsiteDetailPage: React.FC = () => {
         title={website.seoTitle || website.name}
         description={website.seoDescription || website.description}
         keywords={website.seoKeywords || `${website.name},${website.category.name},${allTags.join(',')}`}
-        image={website.iconUrl}
+        image={website.thumbnail || website.iconUrl}
         url={detailCanonicalUrl}
         noindex={isPreviewMode || detailPageConfig.seoNoindexEnabled === true}
         canonical={
@@ -1748,7 +1750,14 @@ const WebsiteDetailPage: React.FC = () => {
                       data-index={index + 1}
                       onClick={() => openLightboxByImageUrl(getFullImageUrl(url))}
                     >
-                      <img src={getFullImageUrl(url)} alt={`截图 ${index + 1}`} loading="lazy" />
+                      <img
+                        src={getFullImageUrl(url)}
+                        alt={screenshotMetadata.get(url)?.alt || screenshotMetadata.get(url)?.caption || `${website.name} 截图 ${index + 1}`}
+                        loading="lazy"
+                      />
+                      {screenshotMetadata.get(url)?.caption && (
+                        <span className="screenshot-caption">{screenshotMetadata.get(url)?.caption}</span>
+                      )}
                     </div>
                   ))}
                 </div>

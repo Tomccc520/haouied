@@ -48,6 +48,7 @@ function buildApps() {
     : path.resolve(backendDir, '../../../shared/uied-api.env');
   const runtimeEnv = {
     ...loadEnvFile(envFile),
+    ...(process.env.UIED_WEBSITE_SHELL_FILE ? { UIED_WEBSITE_SHELL_FILE: process.env.UIED_WEBSITE_SHELL_FILE } : {}),
     NODE_ENV: 'production',
     EGG_SERVER_ENV: 'prod',
   };

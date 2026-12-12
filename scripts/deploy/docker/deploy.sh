@@ -240,7 +240,11 @@ backup_current_release() {
   [[ ! -d "$SITE_ROOT/admin" ]] || rsync -a "$SITE_ROOT/admin/" "$BACKUP_DIR/admin/"
   if docker inspect uied-api >/dev/null 2>&1; then
     docker inspect uied-api > "$BACKUP_DIR/uied-api.inspect.json"
-    docker logs --tail 300 uied-api > "$BACKUP_DIR/uied-api.log" 2>&1 || true
+    # 日志用于排障，Docker 日志读取卡住时仍应继续部署。
+    if ! command -v timeout >/dev/null 2>&1 \
+      || ! timeout -k 2s 10s docker logs --tail 300 uied-api > "$BACKUP_DIR/uied-api.log" 2>&1; then
+      echo "未能完整读取容器日志，继续部署。" >&2
+    fi
   fi
   printf '%s\n' "$BACKUP_DIR" > "$SITE_ROOT/shared/last-backup-path"
   echo "备份目录: $BACKUP_DIR"
@@ -291,6 +295,9 @@ deploy_backend_container() {
     docker stop uied-api >/dev/null
     docker rename uied-api "$ROLLBACK_CONTAINER_NAME"
   fi
+  # 容器只读挂载 Nginx 实际使用的前台目录。
+  mkdir -p "$WEB_DIR"
+  export UIED_WEB_HOST_DIR="$WEB_DIR"
   # 每次切换使用独立 Compose 项目名，避免重建时误删除已改名的回滚容器。
   if ! "${COMPOSE[@]}" -f "$SOURCE_ROOT/docker/docker-compose.yml" -p "$deploy_project_name" up -d --no-build; then
     rollback_backend_container

@@ -140,6 +140,8 @@ const rsa = {
   notLoginUri: [
     'system:login', // 登录接口
     'system:login:captcha', // 登录验证码
+    'system:ops:browser:start',
+    'system:ops:browser:exchange',
     'install:status', // 安装向导状态
     'install:env-check', // 安装向导环境检测
     'install:db-test', // 安装向导数据库连接测试
@@ -151,6 +153,7 @@ const rsa = {
     'pages:*', // GET /api/pages/:slug, /api/pages/:slug/full, etc.
     'websites', // GET /api/websites
     'websites:*', // POST /api/websites/:id/click
+    'website:*', // GET /website/:idOrSlug
     'settings:public', // GET /api/settings/public
     'uied:setting:public', // GET /api/uied/setting/public（兼容旧前端）
     'uied:license:public-status', // GET /api/uied/license/public-status（脱敏公开授权态）
@@ -302,6 +305,10 @@ const rsa = {
 
   // 免权限验证
   notAuthUri: [
+    'system:ops:browser:decide',
+    'system:ops:session',
+    'system:ops:revoke',
+    'system:ops:logout',
     'system:logout', // 退出登录
     'system:menu:menus', // 系统菜单
     'system:menu:route', // 菜单路由

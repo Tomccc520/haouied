@@ -40,7 +40,8 @@ check_missing_seo_page() {
     || fail "$label 缺少 404 标题"
   grep -Eq '<meta[^>]+name="robots"[^>]+content="noindex,nofollow"' "${output_prefix}.body" \
     || fail "$label 未设置 noindex,nofollow"
-  if grep -qi 'rel="canonical"' "${output_prefix}.body"; then
+  # HTML 模板的脚本含 canonical 选择器，只检查实际的 link 标签。
+  if grep -qi '<link[^>]*[[:space:]]rel="canonical"' "${output_prefix}.body"; then
     fail "$label 不应携带 canonical"
   fi
   grep -q '<h1[^>]*>页面不存在' "${output_prefix}.body" \
@@ -75,9 +76,13 @@ NODE
 }
 
 # 执行生产 SEO 链路验证。
-main() {
-  local temp_dir status_code
+main() (
+  local temp_dir
   [[ "$ORIGIN" =~ ^https?://[^/]+$ ]] || fail "用法: $0 https://你的域名"
+  shift
+  if [[ $# -gt 0 ]]; then
+    node "$(dirname "${BASH_SOURCE[0]}")/verify-website-seo.mjs" "$ORIGIN" "$@"
+  fi
   temp_dir="$(mktemp -d)"
   trap 'rm -rf "$temp_dir"' EXIT
 
@@ -108,9 +113,10 @@ main() {
   grep -Eq 'href="/(website|article|category|tag|mcp)/' "$temp_dir/home.body" || fail '首页预渲染 HTML 缺少可抓取业务内链'
   pass '首页 canonical 与预渲染内链正常'
 
-  check_missing_seo_page '/website/999999999' '网站详情错误页' "$temp_dir/website-missing"
+  check_missing_seo_page '/website/99999999' '网站详情错误页' "$temp_dir/website-missing"
   check_missing_seo_page '/article/not-found-qa' '文章详情错误页' "$temp_dir/article-missing"
   check_missing_seo_page '/category/not-found-qa' '分类详情错误页' "$temp_dir/category-missing"
+  check_missing_seo_page '/route-that-does-not-exist-qa' '未知路由错误页' "$temp_dir/unknown-missing"
 
   fetch_url '/api/pages/ai/full' "$temp_dir/ai-full"
   fetch_url '/api/categories/ai-xuexi' "$temp_dir/ai-learning-category"
@@ -118,6 +124,6 @@ main() {
   pass 'AI 学习平台首页与分类详情数量正常'
 
   echo '[OK] 生产 SEO 基础链路验证通过'
-}
+)
 
 main "$@"

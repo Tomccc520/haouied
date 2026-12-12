@@ -3033,37 +3033,6 @@ class SettingService extends Service {
       customCss: '',
     };
 
-    const defaultHomepage = {
-      homePageSlug: '',
-      heroBannerEnabled: true,
-      heroBgType: 'default',
-      heroBgValue: '',
-      heroDisplayMode: 'search',
-      heroIconClickMode: 'direct',
-      heroShowStats: true,
-      heroShowHotTags: true,
-      bannerCardsEnabled: true,
-      hotRecommendationsEnabled: true,
-      hotRecommendationsTitle: '热门推荐',
-      topAdEnabled: false,
-      topAdCode: '',
-      homeCarouselEnabled: true,
-      homeCarouselSort: 10,
-      homeRecommendationEnabled: true,
-      homeRecommendationSort: 20,
-      navSwitchItems: this.getDefaultNavSwitchItems(),
-      dailyNewEnabled: true,
-      dailyNewDisplayLabel: '每日上新',
-      dailyNewDisplayPath: '/p/hot?tab=daily-new',
-      dailyNewDisplayPlacements: [ 'nav_quick_entry' ],
-      dailyNewDisplaySort: 86,
-      dailyNewDisplayOpenInNewTab: false,
-      dailyNewDefaultDays: 7,
-      dailyNewPageKicker: 'Daily Fresh',
-      dailyNewPageTitle: '每日上新网址',
-      dailyNewPageDescription: '每天自动汇总最新收录站点，帮助运营和用户第一时间发现高质量新资源。',
-    };
-
     const defaultCardStyle = {
       defaultLayout: 'grid',
       gridColumns: 4,
@@ -3085,36 +3054,7 @@ class SettingService extends Service {
       sticky: true,
     };
 
-    const defaultSearch = {
-      enabled: true,
-      placeholder: '搜索网站名称...',
-      debounceDelay: 300,
-      websiteSearchEnabled: true,
-      articleSearchEnabled: true,
-      aiSearchEnabled: true,
-      aiSearchBtnText: 'AI 搜索',
-      heroTitle: '全站搜索',
-      heroDescriptionTemplate: '收录 {count} 个优质网站资源',
-      heroHighlightText: '',
-      hotSearchTags: [ 'AI绘画', 'ChatGPT', 'Figma', '免费工具', 'UI设计', 'Midjourney', '字体', '图标库', 'SVG' ],
-      highlightKeyword: true,
-      resultsPerPage: 20,
-    };
-
-    const defaultExitModal = {
-      enabled: true,
-      title: '即将离开本站',
-      description: '您即将访问外部网站，请注意安全',
-      autoRedirect: true,
-      countdown: 5,
-      logo: '',
-      showAgreementLinks: false,
-      userAgreementText: '用户协议',
-      userAgreementUrl: '',
-      copyrightAgreementText: '版权协议',
-      copyrightAgreementUrl: '',
-    };
-    const defaultPayment = this.getDefaultPaymentConfig();
+    const normalizedPayment = this.normalizePaymentConfig(paymentConfig || this.getDefaultPaymentConfig());
     const defaultSubmissionService = this.getDefaultSubmissionServiceConfig();
 
     const defaultDetailPage = {
@@ -3201,112 +3141,38 @@ class SettingService extends Service {
       ],
     };
 
-    const defaultArticleConfig = {
-      enabled: true,
-      homeSectionEnabled: true,
-      homeSectionTitle: '设计文章',
-      homeSectionSubtitle: '汇聚优质设计文章，分享前沿设计趋势与实战经验',
-      homeSectionLimit: 12,
-      listPageTitle: '设计专栏',
-      listPageDescription: '汇聚优质设计文章，分享前沿设计趋势、实战技巧与行业洞察',
-      listPageCoverImage: '',
-      detailLayoutWidthMode: 'contained',
-      detailContentMaxWidth: 880,
-      detailHeaderAlign: 'center',
-      detailVisualStyle: 'editorial',
-      detailActionRailStyle: 'rail',
-      detailSidebarEnabled: true,
-      detailSidebarSticky: true,
-      detailSidebarTopOffset: 16,
-      detailSidebarLinksNewWindow: false,
-      detailSidebarLatestArticlesTitle: '最新文章',
-      detailSidebarLatestArticlesCount: 6,
-      detailSidebarHotWebsitesTitle: '热门网址',
-      detailSidebarHotWebsitesCount: 6,
-      detailSidebarTagsTitle: '文章标签',
-      detailSidebarModules: [
-        { key: 'latest_articles', name: '最新文章', enabled: true, sort: 1 },
-        { key: 'hot_websites', name: '热门网址', enabled: true, sort: 2 },
-        { key: 'article_tags', name: '文章标签', enabled: true, sort: 3 },
-      ],
-      commentsEnabled: true,
-      topicsEnabled: true,
-    };
-
     const defaultFooterAbout = this.getDefaultFooterAboutConfig();
     const defaultWebsiteCompareConfig = this.getDefaultWebsiteCompareConfig();
     const defaultMcpPageConfig = this.getDefaultMcpPageConfig();
     const defaultFigmaPageConfig = this.getDefaultFigmaPageConfig();
-    const defaultBrandConfig = this.getDefaultBrandConfig();
 
-    const defaultHotArticlesConfig = {
-      enabled: true,
-      displayPlacements: [ 'nav_quick_entry', 'home_menu' ],
-      displayLabel: '热门文章',
-      displayPath: '/p/hot',
-      displaySort: 84,
-      displayOpenInNewTab: false,
-      pageKicker: 'HOT ARTICLES',
-      pageTitle: '热门文章',
-      pageDescription: '同步 uied.cn 的优质文章内容，快速发现值得阅读的设计与产品洞察。',
-      pageSize: 24,
-      defaultOrderBy: 'date',
-      defaultOrder: 'desc',
-      defaultCategoryId: 417,
-      defaultTagId: 0,
-      apiSourceMode: 'auto',
-      motionEnabled: true,
-      heroTagline: '聚合国内外AI精选内容，探索AI技术前沿与应用',
-      hubHeaderKicker: 'CONTENT HUB',
-      hubHeaderTitle: '内容中心',
-      hubHeaderDescription: '热门文章、热门榜单、每日热榜、最新上新统一在一个页面内切换。',
-      linksNewWindow: true,
-      filterPresets: [
-        { key: 'all', name: '全部', type: 'all', id: 0, description: '全部热门文章', enabled: true, sort: 10 },
-        { key: 'aigc', name: 'AIGC', type: 'category', id: 417, description: 'AIGC 分类内容', enabled: true, sort: 20 },
-        { key: 'ai-tools', name: 'AI工具', type: 'category', id: 3351, description: 'AI 工具分类内容', enabled: true, sort: 30 },
-        { key: 'productivity', name: '效率工具', type: 'category', id: 338, description: '效率工具分类内容', enabled: true, sort: 40 },
-        { key: 'design', name: '设计干货', type: 'category', id: 307, description: '设计干货分类内容', enabled: true, sort: 50 },
-      ],
-      workbenchMenuItems: [
-        { key: 'latest-articles', label: '最新文章', mode: 'latest', iconKey: 'latest', source: 'uied_latest', orderBy: 'date', order: 'desc', period: 'all', categoryId: 0, tagId: 0, enabled: true, sort: 10 },
-        { key: 'hot-articles', label: '热门文章', mode: 'hot', iconKey: 'hot', source: 'uied_hot', orderBy: 'views', order: 'desc', period: 'all', categoryId: 417, tagId: 0, enabled: true, sort: 20 },
-        { key: 'ai-realtime', label: 'AI实时文章', mode: 'preset', iconKey: 'ai', source: 'uied_latest', presetKey: 'aigc', presetKeys: [ 'all', 'aigc', 'nano-banana', 'midjourney', 'stable-diffusion', 'deepseek', 'jimeng', 'gpt4o', 'gpt' ], fallbackType: 'category', fallbackId: 417, enabled: true, sort: 30 },
-        { key: 'ai-products', label: 'AI产品榜单', mode: 'preset', iconKey: 'product', source: 'uied_latest', presetKey: 'ai-tools', presetKeys: [ 'all', 'ai-tools', 'aixiezuo', 'aihuihua', 'aishipin', 'aibangong', 'aisheji', 'aikaifa', 'aishuziren' ], fallbackType: 'category', fallbackId: 3351, enabled: true, sort: 40 },
-        { key: 'design-articles', label: '设计文章', mode: 'preset', iconKey: 'design', source: 'uied_latest', presetKey: 'design', presetKeys: [ 'all', 'design', 'ui', 'ux', 'product', 'graphic', '3d', 'tips', 'inspiration' ], fallbackType: 'category', fallbackId: 307, enabled: true, sort: 50 },
-        { key: 'design-resources', label: '设计素材', mode: 'preset', iconKey: 'resource', source: 'uied_latest', presetKey: 'all-resources', presetKeys: [ 'all', 'all-resources', 'portfolio', 'card', 'big-data', 'dashboard', 'icon', 'ar', 'app', 'watch', 'web', 'design-system', '3d-icon', 'font-resource', 'font', 'ps-plugin', 'sketch-plugin', 'mockup' ], fallbackType: 'category', fallbackId: 4, enabled: true, sort: 60 },
-        { key: 'top-authors', label: '优秀作者', mode: 'authorHot', iconKey: 'author', source: 'uied_hot', orderBy: 'comment_count', order: 'desc', period: 'weekly', categoryId: 0, tagId: 0, enabled: true, sort: 70 },
-        { key: 'study-circles', label: '学习圈子', mode: 'circle', iconKey: 'circle', source: 'uied_latest', orderBy: 'date', order: 'desc', period: 'all', categoryId: 0, tagId: 393, enabled: true, sort: 80 },
-        { key: 'back-main-site', label: '返回主站', mode: 'external', iconKey: 'home', source: 'auto', externalUrl: 'https://www.uied.cn', enabled: true, sort: 999 },
-      ],
-    };
-
+    // 缺省值由各规范化函数统一维护，避免后台与公开接口出现两套配置。
     const normalizedPageGlobalConfig = this.normalizePageGlobalConfig(pageGlobalConfig || {});
-    const normalizedExitModalConfig = this.normalizeExitModalConfig(exitModalConfig || defaultExitModal);
+    const normalizedExitModalConfig = this.normalizeExitModalConfig(exitModalConfig || {});
 
     // 返回完整的配置结构（注意字段名要和前端期望的一致）
     return {
       siteInfo,
       authConfig, // 注册/登录配置
-      brand: this.normalizeBrandConfig(brandConfig || defaultBrandConfig),
+      brand: this.normalizeBrandConfig(brandConfig),
       pageGlobal: { ...defaultPageGlobal, ...normalizedPageGlobalConfig },
       appearance: appearanceConfig || defaultAppearance,
-      homepage: this.normalizeHomepageConfig(homepageConfig || defaultHomepage),
+      homepage: this.normalizeHomepageConfig(homepageConfig || {}),
       cardStyle: cardStyleConfig || defaultCardStyle,
       sidebar: sidebarConfig || defaultSidebar,
-      search: this.normalizeSearchConfig(searchConfig || defaultSearch),
+      search: this.normalizeSearchConfig(searchConfig || {}),
       submission: this.buildPublicSubmissionServiceConfig(
         this.normalizeSubmissionServiceConfig(submissionServiceConfig || defaultSubmissionService),
-        this.normalizePaymentConfig(paymentConfig || defaultPayment)
+        normalizedPayment
       ),
       payment: this.buildPublicPaymentConfig(
-        this.normalizePaymentConfig(paymentConfig || defaultPayment)
+        normalizedPayment
       ),
       exitModal: normalizedExitModalConfig,
       popup: normalizedExitModalConfig,
       detailPage: this.normalizeDetailPageConfig({ ...defaultDetailPage, ...(detailPageConfig || {}) }),
-      hotArticles: this.normalizeHotArticlesConfig(hotArticlesConfig || defaultHotArticlesConfig),
-      article: this.normalizeArticleConfig(articleConfig || defaultArticleConfig),
+      hotArticles: this.normalizeHotArticlesConfig(hotArticlesConfig || {}),
+      article: this.normalizeArticleConfig(articleConfig || {}),
       articleTopics: this.normalizeArticleTopicsConfig(articleTopicsConfig || {}),
       footerAbout: this.normalizeFooterAboutConfig(footerAboutConfig || defaultFooterAbout),
       mcpPage: this.normalizeMcpPageConfig(mcpPageConfig || defaultMcpPageConfig),

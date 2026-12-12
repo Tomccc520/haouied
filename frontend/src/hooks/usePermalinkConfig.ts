@@ -103,27 +103,18 @@ export const generateWebsiteUrl = (
   config: PermalinkConfig,
   website: { id: string; slug?: string }
 ): string => {
-  const { structure, customPattern } = config;
-  const slug = website.slug || website.id;
-  
-  switch (structure) {
-    case 'plain':
-      return `/website/${website.id}`;
-    case 'id':
-      return `/website/${website.id}.html`;
-    case 'name':
-      return `/website/${slug}`;
-    case 'custom':
-      if (customPattern) {
-        return `/website/${customPattern
-          .replace('%id%', website.id)
-          .replace('%slug%', slug)
-          .replace('%name%', slug)}`;
-      }
-      return `/website/${website.id}`;
-    default:
-      return `/website/${website.id}`;
+  const id = String(website.id).trim();
+  const raw = String(website.slug || '').trim();
+  const slug = raw && !/[/?#\s]/.test(raw) && !/^\d+$/.test(raw) && raw !== '.' && raw !== '..' ? raw : id;
+  const structure = String(config.structure || '').trim().toLowerCase();
+  const template = String(config.customPattern || '').trim();
+  if (structure === 'id') return `/website/${id}.html`;
+  if (structure === 'name') return `/website/${slug}`;
+  if (structure === 'custom' && /%(?:id|slug|name)%/.test(template)) {
+    const path = template.replace(/%id%/g, id).replace(/%(?:slug|name)%/g, () => slug);
+    if (/^[^/?#\s]+$/.test(path) && path !== '.' && path !== '..') return `/website/${path}`;
   }
+  return `/website/${id}`;
 };
 
 export default usePermalinkConfig;

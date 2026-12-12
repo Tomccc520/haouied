@@ -1348,6 +1348,49 @@ class AlbumService extends Service {
     }
   }
 
+  /** 为网站已有的公开截图补充素材库中的替代文字和说明。 */
+  async describeWebsiteScreenshots(pictures, siteOrigin) {
+    const { ctx } = this;
+    if (!pictures.length) return pictures;
+    const byUri = new Map();
+    for (const picture of pictures) {
+      try {
+        const url = new URL(picture.url, siteOrigin);
+        const uri = url.origin === siteOrigin ? urlUtil.toRelativeUrl(picture.url) : picture.url;
+        byUri.set(picture.url, uri);
+      } catch (_error) {
+        // 旧格式无法关联素材时，继续使用截图原地址。
+      }
+    }
+    if (byUri.size === 0) return pictures;
+    try {
+      const albums = await ctx.model.Album.findAll({
+        where: { uri: { [Op.in]: Array.from(new Set(byUri.values())) }, isDelete: 0, type: 10 },
+        attributes: [ 'id', 'uri' ],
+        raw: true,
+      });
+      if (!albums.length) return pictures;
+      const metadata = await ctx.model.AlbumMeta.findAll({
+        where: { albumId: { [Op.in]: albums.map(album => album.id) } },
+        attributes: [ 'albumId', 'alt', 'caption', 'title', 'description' ],
+        raw: true,
+      });
+      const albumByUri = new Map(albums.map(album => [ album.uri, album.id ]));
+      const metaById = new Map(metadata.map(meta => [ String(meta.albumId), meta ]));
+      return pictures.map(picture => {
+        const meta = metaById.get(String(albumByUri.get(byUri.get(picture.url))));
+        return meta ? {
+          ...picture,
+          alt: picture.alt || this.normalizeText(meta.alt || meta.title, 200),
+          caption: picture.caption || this.normalizeText(meta.caption || meta.description, 300),
+        } : picture;
+      });
+    } catch (error) {
+      if (!this.isAlbumMetaTableMissing(error)) ctx.logger.warn('读取网站截图说明失败：%s', error.message);
+      return pictures;
+    }
+  }
+
   async albumMove(ids, cid) {
     const { ctx } = this;
     try {

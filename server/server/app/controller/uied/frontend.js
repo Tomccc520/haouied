@@ -10,12 +10,15 @@
 
 'use strict';
 
+const websiteTags = require('../../util/websiteTags');
+
 const Controller = require('egg').Controller;
 const {
   buildAiSearchPrompt,
   extractAiSearchKeywords,
   mergeAiSearchRows,
 } = require('../../util/aiSearch');
+const { renderUnavailable } = require('../../util/websiteSeo');
 
 class FrontendController extends Controller {
   /**
@@ -180,17 +183,14 @@ class FrontendController extends Controller {
     const { slug } = ctx.params;
 
     try {
-      // 统计依赖页面完整数据，与页面数据一样使用短缓存。
       this.setShortPublicCacheHeaders(30, 300);
-      const data = await ctx.service.uied.frontend.getPageFullData(slug);
-      if (!data) {
+      const stats = await ctx.service.uied.frontend.getPageStats(slug);
+      if (!stats) {
         ctx.status = 404;
         ctx.body = { error: '页面不存在' };
         return;
       }
-      const totalWebsites = Number(data?.stats?.totalWebsites || 0);
-      const totalCategories = Number(data?.stats?.totalCategories || 0);
-      ctx.body = { totalWebsites, totalCategories };
+      ctx.body = stats;
     } catch (error) {
       ctx.logger.error('获取页面统计失败:', error);
       ctx.status = 500;
@@ -382,6 +382,26 @@ class FrontendController extends Controller {
     }
   }
 
+  /** 返回线上网站详情的首屏 HTML，失败时保留明确的 HTTP 状态。 */
+  async websitePage() {
+    const { ctx } = this;
+    this.setNoCacheHeaders();
+    ctx.type = 'text/html; charset=utf-8';
+    try {
+      const origin = ctx.service.uied.seoCenter.resolveSiteOrigin();
+      const result = await ctx.service.uied.websiteSeo.page(ctx.params.idOrSlug, origin);
+      ctx.status = result.status;
+      if (result.canonical) ctx.set('X-Uied-Website-Canonical', result.canonical);
+      if (result.status === 503) ctx.set('Retry-After', '60');
+      ctx.body = result.html || renderUnavailable(result.status);
+    } catch (error) {
+      ctx.logger.error('生成网站公开详情页失败:', error);
+      ctx.status = 503;
+      ctx.set('Retry-After', '60');
+      ctx.body = renderUnavailable(503);
+    }
+  }
+
   /**
    * 获取网站详情
    * GET /api/websites/:idOrSlug
@@ -389,12 +409,8 @@ class FrontendController extends Controller {
   async websiteDetail() {
     const { ctx } = this;
     const { idOrSlug } = ctx.params;
-    const previewMode = String(ctx.query?.preview || '').trim() === '1';
-
     try {
-      const website = await ctx.service.uied.frontend.getWebsiteDetail(idOrSlug, {
-        includeUnpublished: previewMode,
-      });
+      const website = await ctx.service.uied.frontend.getWebsiteDetail(idOrSlug);
       if (!website) {
         ctx.status = 404;
         ctx.body = { error: '网站不存在' };
@@ -4229,58 +4245,14 @@ class FrontendController extends Controller {
     ];
   }
 
-  /**
-   * 规范化站点权重标签键（支持中英文别名）
-   */
+  /** 与网站编辑、前台聚合和推荐接口使用相同的权重枚举。 */
   normalizeWebsiteWeightTag(value) {
-    const raw = String(value || '').trim().toLowerCase();
-    const aliasMap = {
-      official: 'official',
-      'weight:official': 'official',
-      官网: 'official',
-      官方: 'official',
-      recommended: 'recommended',
-      recommend: 'recommended',
-      'weight:recommended': 'recommended',
-      推荐: 'recommended',
-      enterprise_verified: 'enterprise_verified',
-      enterpriseverified: 'enterprise_verified',
-      enterprise: 'enterprise_verified',
-      verified_enterprise: 'enterprise_verified',
-      'weight:enterprise_verified': 'enterprise_verified',
-      企业认证: 'enterprise_verified',
-    };
-    return aliasMap[raw] || '';
+    return websiteTags.normalizeWebsiteWeightTag(value);
   }
 
-  /**
-   * 解析网站标签，拆分普通标签与权重标签
-   */
+  /** 按入口兼容历史文本格式，并统一分类去重。 */
   parseWebsiteTagBundle(source) {
-    const rows = this.safeJsonParse(source, [])
-      .map(item => String(item || '').trim())
-      .filter(Boolean);
-    const tags = [];
-    const weightTags = [];
-    rows.forEach(item => {
-      const normalizedWeight = this.normalizeWebsiteWeightTag(item);
-      if (normalizedWeight) {
-        weightTags.push(normalizedWeight);
-        return;
-      }
-      if (String(item).toLowerCase().startsWith('weight:')) {
-        const fallback = this.normalizeWebsiteWeightTag(String(item).replace(/^weight:/i, ''));
-        if (fallback) {
-          weightTags.push(fallback);
-          return;
-        }
-      }
-      tags.push(item);
-    });
-    return {
-      tags: Array.from(new Set(tags)),
-      weightTags: Array.from(new Set(weightTags)),
-    };
+    return websiteTags.parseWebsiteTagBundle(source);
   }
 
   /**

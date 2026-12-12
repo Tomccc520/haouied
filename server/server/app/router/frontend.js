@@ -64,6 +64,7 @@ module.exports = app => {
   const delLegacy = (path, action) => router.delete(path, legacyRouteGuard, frontendNormalize, action);
 
   // ==================== SEO 公开文件（原始文本，禁止包裹成 JSON） ====================
+  router.get('/website/:idOrSlug', controller.uied.frontend.websitePage);
   // GET /robots.txt
   router.get('/robots.txt', controller.uied.frontend.robotsTxt);
   // GET /sitemap.xml

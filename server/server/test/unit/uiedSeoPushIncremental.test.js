@@ -25,8 +25,12 @@ function createSeoCenterService() {
           get: vi.fn(async () => []),
           save: vi.fn(async () => true),
         },
+        websiteSeo: {
+          loadShell: vi.fn(async () => '<link rel="canonical" href="https://hao.uied.cn/">'),
+        },
       },
     },
+    curl: vi.fn(async url => ({ status: 200, headers: { 'x-uied-website-canonical': url } })),
     logger: {
       warn: vi.fn(),
       error: vi.fn(),

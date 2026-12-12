@@ -10,7 +10,11 @@
 
 'use strict';
 
+const websiteTags = require('../../util/websiteTags');
+
 const Service = require('egg').Service;
+const schema = require('../../util/navigationSchema');
+const { screenshotDetails } = require('../../util/websiteSeo');
 
 // 历史设计导航中的字体分类已由独立字体导航接管，公开接口需要过滤旧分类避免重复展示。
 const LEGACY_FONT_CATEGORY_SLUG = 'design-font';
@@ -117,111 +121,9 @@ class FrontendService extends Service {
     return Number.parseInt(`${parts.year}${parts.month}${parts.day}`, 10);
   }
 
-  /**
-   * 确保页面表存在热门搜索策略字段，避免历史库缺字段导致接口报错。
-   */
-  async ensurePageHotSearchColumns() {
-    if (this._pageHotSearchColumnsReady) return;
-    const { app, ctx } = this;
-    const columnPatchList = [
-      {
-        name: 'hot_search_mode',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_mode` varchar(30) NOT NULL DEFAULT 'custom_then_dynamic' COMMENT '热门搜索模式: custom_only/dynamic_only/custom_then_dynamic' AFTER `hot_search_tags`",
-      },
-      {
-        name: 'hot_search_fixed_count',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_fixed_count` int unsigned NOT NULL DEFAULT 4 COMMENT '固定词数量' AFTER `hot_search_mode`",
-      },
-      {
-        name: 'hot_search_dynamic_count',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_dynamic_count` int unsigned NOT NULL DEFAULT 6 COMMENT '动态补齐数量' AFTER `hot_search_fixed_count`",
-      },
-      {
-        name: 'hot_search_window_days',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_window_days` int unsigned NOT NULL DEFAULT 7 COMMENT '动态热词窗口天数' AFTER `hot_search_dynamic_count`",
-      },
-      {
-        name: 'hot_search_min_score',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_search_min_score` int unsigned NOT NULL DEFAULT 1 COMMENT '动态热词最低阈值' AFTER `hot_search_window_days`",
-      },
-    ];
-    for (const patch of columnPatchList) {
-      try {
-        await app.model.query(patch.sql, { type: app.Sequelize.QueryTypes.RAW });
-      } catch (error) {
-        const message = String(error?.message || '');
-        if (!/Duplicate column name/i.test(message)) {
-          ctx.logger.warn('[uied.frontend] 自动补齐 uied_page.%s 失败，请手动执行 SQL 补丁: %s', patch.name, message);
-        }
-      }
-    }
-    this._pageHotSearchColumnsReady = true;
-  }
-
-  /**
-   * 确保页面表存在动态页区块文案字段，避免前台读取历史库时报列不存在。
-   */
-  async ensurePageContentCopyColumns() {
-    if (this._pageContentCopyColumnsReady) return;
-    const { app, ctx } = this;
-    const columnPatchList = [
-      {
-        name: 'latest_updates_title',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `latest_updates_title` varchar(120) NOT NULL DEFAULT '最新网站更新' COMMENT '最新网站更新区标题' AFTER `show_hot_recommendations`",
-      },
-      {
-        name: 'latest_updates_more_text',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `latest_updates_more_text` varchar(60) NOT NULL DEFAULT '查看更多' COMMENT '最新网站更新查看更多文案' AFTER `latest_updates_title`",
-      },
-      {
-        name: 'latest_updates_loading_text',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `latest_updates_loading_text` varchar(120) NOT NULL DEFAULT '正在加载最新网站...' COMMENT '最新网站更新加载文案' AFTER `latest_updates_more_text`",
-      },
-      {
-        name: 'latest_updates_empty_text',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `latest_updates_empty_text` varchar(120) NOT NULL DEFAULT '近 7 天暂无更新数据' COMMENT '最新网站更新空状态文案' AFTER `latest_updates_loading_text`",
-      },
-      {
-        name: 'hot_recommendations_title',
-        sql: "ALTER TABLE `uied_page` ADD COLUMN `hot_recommendations_title` varchar(80) NOT NULL DEFAULT '热门推荐' COMMENT '热门推荐区标题' AFTER `latest_updates_empty_text`",
-      },
-    ];
-    for (const patch of columnPatchList) {
-      try {
-        await app.model.query(patch.sql, { type: app.Sequelize.QueryTypes.RAW });
-      } catch (error) {
-        const message = String(error?.message || '');
-        if (!/Duplicate column name/i.test(message)) {
-          ctx.logger.warn('[uied.frontend] 自动补齐 uied_page.%s 失败，请手动执行 SQL 补丁: %s', patch.name, message);
-        }
-      }
-    }
-    this._pageContentCopyColumnsReady = true;
-  }
-
-  /**
-   * 确保网站点击日表存在（用于热门搜索标签的 7 天窗口统计）。
-   */
-  async ensureWebsiteClickDailyTable() {
-    const { app } = this;
-    const cacheKey = '__uiedWebsiteClickDailyTableReady__';
-    if (app[cacheKey] === true) return;
-    await app.model.query(
-      `CREATE TABLE IF NOT EXISTS \`uied_website_click_daily\` (
-        \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-        \`website_id\` BIGINT UNSIGNED NOT NULL COMMENT '网站ID',
-        \`metric_date\` INT UNSIGNED NOT NULL COMMENT '统计日期(YYYYMMDD)',
-        \`click_count\` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '当日点击数',
-        \`create_time\` BIGINT UNSIGNED NOT NULL DEFAULT 0,
-        \`update_time\` BIGINT UNSIGNED NOT NULL DEFAULT 0,
-        PRIMARY KEY (\`id\`),
-        UNIQUE KEY \`uniq_website_date\` (\`website_id\`, \`metric_date\`),
-        KEY \`idx_metric_date\` (\`metric_date\`),
-        KEY \`idx_website_date\` (\`website_id\`, \`metric_date\`)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='网站点击日统计表'`,
-      { type: app.Sequelize.QueryTypes.RAW }
-    );
-    app[cacheKey] = true;
+  /** 前后台复用点击日统计表检查。 */
+  ensureWebsiteClickDailyTable() {
+    return schema.ensureWebsiteClickDailyTable(this.ctx);
   }
 
   /**
@@ -268,26 +170,25 @@ class FrontendService extends Service {
    * 构建网站分类匹配 SQL（主分类 + 多分类关联表）
    * @param {Array<number|string>} categoryIds 分类ID列表
    * @param {string} alias 网站表别名
-   * @return {{sql:string,replacements:number[]}} SQL 条件与参数
+   * @return {{sql:string,replacements:number[][]}} SQL 条件与参数
    */
   buildWebsiteCategoryFilterCondition(categoryIds = [], alias = 'w') {
     const normalizedCategoryIds = this.normalizeCategoryIdList(categoryIds);
     if (normalizedCategoryIds.length === 0) {
       return { sql: '1=1', replacements: [] };
     }
-    const placeholders = normalizedCategoryIds.map(() => '?').join(',');
     return {
       sql: `(
-        ${alias}.category_id IN (${placeholders})
+        ${alias}.category_id IN (?)
         OR EXISTS (
           SELECT 1
           FROM uied_website_category uwc
           WHERE uwc.website_id = ${alias}.id
             AND uwc.is_delete = 0
-            AND uwc.category_id IN (${placeholders})
+            AND uwc.category_id IN (?)
         )
       )`,
-      replacements: [ ...normalizedCategoryIds, ...normalizedCategoryIds ],
+      replacements: [ normalizedCategoryIds, normalizedCategoryIds ],
     };
   }
 
@@ -305,51 +206,14 @@ class FrontendService extends Service {
     return Math.max(min, Math.min(max, parsed));
   }
 
-  /**
-   * 确保网站多分类关联表存在（前台查询前兜底）。
-   */
-  async ensureWebsiteCategoryTable() {
-    if (this._websiteCategoryTableReady) return;
-    const { app } = this;
-    await app.model.query(
-      `CREATE TABLE IF NOT EXISTS \`uied_website_category\` (
-        \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-        \`website_id\` BIGINT UNSIGNED NOT NULL COMMENT '网站ID',
-        \`category_id\` BIGINT UNSIGNED NOT NULL COMMENT '分类ID',
-        \`sort\` INT NOT NULL DEFAULT 0 COMMENT '排序（同网站内）',
-        \`is_delete\` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否删除',
-        \`create_time\` BIGINT NOT NULL DEFAULT 0,
-        \`update_time\` BIGINT NOT NULL DEFAULT 0,
-        PRIMARY KEY (\`id\`),
-        UNIQUE KEY \`uniq_website_category\` (\`website_id\`, \`category_id\`),
-        KEY \`idx_category\` (\`category_id\`, \`is_delete\`),
-        KEY \`idx_website\` (\`website_id\`, \`is_delete\`)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='网站-分类多对多关联表'`,
-      { type: app.Sequelize.QueryTypes.RAW }
-    );
-    this._websiteCategoryTableReady = true;
+  /** 前后台复用网站分类关联表检查。 */
+  ensureWebsiteCategoryTable() {
+    return schema.ensureWebsiteCategoryTable(this.ctx);
   }
 
-  /**
-   * 确保页面表存在 show_banner 字段，避免历史库未执行补丁时前台接口报错。
-   */
-  async ensurePageShowBannerColumn() {
-    if (this._pageShowBannerColumnReady) return;
-    const { app, ctx } = this;
-    try {
-      await app.model.query(
-        'ALTER TABLE `uied_page` ADD COLUMN `show_banner` tinyint(1) unsigned NOT NULL DEFAULT 1 COMMENT \'是否显示Banner\' AFTER `search_enabled`',
-        { type: app.Sequelize.QueryTypes.RAW }
-      );
-    } catch (error) {
-      const message = String(error?.message || '');
-      if (!/Duplicate column name/i.test(message)) {
-        ctx.logger.warn('[uied.frontend] 自动补齐 uied_page.show_banner 失败，请手动执行 SQL 补丁: %s', message);
-      }
-    }
-    await this.ensurePageHotSearchColumns();
-    await this.ensurePageContentCopyColumns();
-    this._pageShowBannerColumnReady = true;
+  /** 补齐横幅、热搜与区块文案字段。 */
+  ensurePageShowBannerColumn() {
+    return schema.ensurePageColumns(this.ctx);
   }
 
   /**
@@ -412,8 +276,38 @@ class FrontendService extends Service {
     }));
   }
 
+  /** 统计只读取分类 ID。外连接保留空页面，子分类的可见条件必须放在 ON 内。 */
+  async getPageStats(slug) {
+    const { app } = this;
+    await this.ensureWebsiteCategoryTable();
+    const rows = await app.model.query(
+      `SELECT c.id AS mainId, sub.id AS childId
+       FROM uied_page p
+       LEFT JOIN (uied_page_category pc INNER JOIN uied_category c
+         ON c.id = pc.category_id AND c.is_delete = 0 AND c.is_show = 1
+         AND c.slug <> '${LEGACY_FONT_CATEGORY_SLUG}')
+         ON pc.page_id = p.id AND pc.is_delete = 0
+       LEFT JOIN uied_category sub ON sub.parent_id = c.id AND sub.is_delete = 0 AND sub.is_show = 1
+         AND sub.slug NOT IN ('${LEGACY_FONT_CHILD_CATEGORY_SLUGS.join("', '")}')
+       WHERE p.slug = ? AND p.is_delete = 0`,
+      { replacements: [ slug ], type: app.Sequelize.QueryTypes.SELECT }
+    );
+    if (!rows.length) return null;
+    const mainIds = new Set(rows.map(row => row.mainId).filter(Boolean));
+    const totalCategories = mainIds.size;
+    if (!totalCategories) return { totalWebsites: 0, totalCategories };
+    const categoryIds = [ ...mainIds, ...rows.map(row => row.childId) ];
+    const filter = this.buildWebsiteCategoryFilterCondition(categoryIds, 'w');
+    const [ row ] = await this.app.model.query(
+      `SELECT COUNT(*) AS total FROM uied_website w
+       WHERE ${filter.sql} AND w.is_delete = 0 AND ${this.getPublicWebsiteStatusCondition('w')}`,
+      { replacements: filter.replacements, type: this.app.Sequelize.QueryTypes.SELECT }
+    );
+    return { totalWebsites: Number(row.total), totalCategories };
+  }
+
   /**
-   * 获取页面完整数据（包含分类和网站）
+   * 读取页面、可见分类和网站，并按数据库的全局排序分发。
    */
   async getPageFullData(slug) {
     const { app } = this;
@@ -439,54 +333,49 @@ class FrontendService extends Service {
       { replacements: [ page.id ], type: app.Sequelize.QueryTypes.SELECT }
     );
 
-    // 收集所有分类ID（主分类 + 子分类）用于查询网站
-    const allCategoryIds = [];
-    const categoriesWithSubs = [];
-
-    for (const cat of mainCategories) {
-      // 获取子分类
-      const subCategories = await app.model.query(
-        `SELECT id, name, slug FROM uied_category
-         WHERE parent_id = ? AND is_delete = 0 AND is_show = 1
+    // 一次查询所有主分类的可见子分类，保留每组子分类的排序。
+    const children = mainCategories.length
+      ? await app.model.query(
+        `SELECT id, name, slug, parent_id AS parentId FROM uied_category
+         WHERE parent_id IN (?) AND is_delete = 0 AND is_show = 1
            AND slug NOT IN ('${LEGACY_FONT_CHILD_CATEGORY_SLUGS.join("', '")}')
-         ORDER BY sort ASC`,
-        { replacements: [ cat.id ], type: app.Sequelize.QueryTypes.SELECT }
-      );
+         ORDER BY parent_id ASC, sort ASC`,
+        { replacements: [ mainCategories.map(category => category.id) ], type: app.Sequelize.QueryTypes.SELECT }
+      )
+      : [];
+    const queryCategoryIds = this.normalizeCategoryIdList([ ...mainCategories, ...children ].map(item => item.id));
+    const childrenByParent = new Map();
+    for (const child of children) {
+      const parentId = String(child.parentId);
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+      childrenByParent.get(parentId).push({ id: String(child.id), name: child.name, slug: child.slug });
+    }
+    const categoriesWithSubs = mainCategories.map(cat => ({
+      id: String(cat.id),
+      name: cat.name,
+      slug: cat.slug,
+      icon: cat.icon || 'default',
+      color: cat.color || '#3B82F6',
+      description: cat.description,
+      order: cat.sortOrder,
+      subCategories: childrenByParent.get(String(cat.id)) || [],
+      websites: [],
+    }));
 
-      // 主分类和子分类都纳入前台查询，兼容运营直接把网站收录到主分类的场景。
-      allCategoryIds.push(cat.id);
-
-      // 收集子分类ID
-      const subCategoryIds = subCategories.map(s => s.id);
-      allCategoryIds.push(...subCategoryIds);
-
-      categoriesWithSubs.push({
-        id: String(cat.id),
-        name: cat.name,
-        slug: cat.slug,
-        icon: cat.icon || 'default',
-        color: cat.color || '#3B82F6',
-        description: cat.description,
-        order: cat.sortOrder,
-        subCategories: subCategories.map(s => ({
-          id: String(s.id),
-          name: s.name,
-          slug: s.slug,
-        })),
-        websites: [], // 将在下面填充
-      });
+    // 一个分类既可能被页面直接选中，又可能是另一组的子分类。
+    const groupsByCategory = new Map();
+    for (const group of categoriesWithSubs) {
+      for (const { id } of [ group, ...group.subCategories ]) {
+        const key = Number(id);
+        if (!groupsByCategory.has(key)) groupsByCategory.set(key, []);
+        groupsByCategory.get(key).push(group);
+      }
     }
 
-    const queryCategoryIds = Array.from(new Set(
-      allCategoryIds
-        .map(item => Number.parseInt(String(item || 0), 10))
-        .filter(item => Number.isInteger(item) && item > 0)
-    ));
-
     // 获取所有相关网站
+    const sortZeroNewFirstEnabled = queryCategoryIds.length > 0 && await this.getSortZeroNewFirstEnabled();
     let websites = [];
     if (queryCategoryIds.length > 0) {
-      const sortZeroNewFirstEnabled = await this.getSortZeroNewFirstEnabled();
       const sortZeroOrderSql = sortZeroNewFirstEnabled
         ? ', CASE WHEN w.sort = 0 THEN w.create_time ELSE 0 END DESC'
         : '';
@@ -549,44 +438,16 @@ class FrontendService extends Service {
       if (Number.isInteger(primaryCategoryId) && primaryCategoryId > 0) {
         categorySet.add(primaryCategoryId);
       }
-      const effectiveCategoryIds = Array.from(categorySet)
-        .filter(item => queryCategoryIds.includes(item));
-      if (effectiveCategoryIds.length === 0) continue;
-      effectiveCategoryIds.forEach(categoryId => {
-        const categoryKey = String(categoryId);
-        if (!websitesByCategory[categoryKey]) {
-          websitesByCategory[categoryKey] = [];
-        }
-        websitesByCategory[categoryKey].push(websiteItem);
-      });
-    }
-
-    /**
-     * 按前台运营权重排序网站，保证主分类聚合列表与后台排序语义一致。
-     */
-    const compareWebsiteOperationalOrder = (left, right) => {
-      if (left.isPinned !== right.isPinned) return left.isPinned ? -1 : 1;
-      if (left.isHot !== right.isHot) return left.isHot ? -1 : 1;
-      if (left.isFeatured !== right.isFeatured) return left.isFeatured ? -1 : 1;
-      const sortDiff = Number(left.sortOrder || 0) - Number(right.sortOrder || 0);
-      if (sortDiff !== 0) return sortDiff;
-      return Number(right.id || 0) - Number(left.id || 0);
-    };
-
-    // 为每个主分类填充网站（合并其所有子分类的网站，并按 ID 去重）
-    for (const cat of categoriesWithSubs) {
-      const catWebsiteMap = new Map();
-      // 添加直接关联到主分类的网站
-      if (websitesByCategory[cat.id]) {
-        websitesByCategory[cat.id].forEach(item => catWebsiteMap.set(item.id, item));
+      // SQL 已全局排序且每站一行。按站点去重命中组，保留这个顺序，无需二次排序。
+      const matched = new Set();
+      for (const id of categorySet) {
+        const groups = groupsByCategory.get(id);
+        if (!groups) continue;
+        if (!websitesByCategory[id]) websitesByCategory[id] = [];
+        websitesByCategory[id].push(websiteItem);
+        for (const group of groups) matched.add(group);
       }
-      // 添加子分类的网站
-      for (const sub of cat.subCategories) {
-        if (websitesByCategory[sub.id]) {
-          websitesByCategory[sub.id].forEach(item => catWebsiteMap.set(item.id, item));
-        }
-      }
-      cat.websites = Array.from(catWebsiteMap.values()).sort(compareWebsiteOperationalOrder);
+      for (const group of matched) group.websites.push(websiteItem);
     }
 
     return {
@@ -1247,8 +1108,10 @@ class FrontendService extends Service {
     const { app } = this;
     const includeUnpublished = options?.includeUnpublished === true;
     const statusCondition = includeUnpublished ? '' : ` AND ${this.getPublicWebsiteStatusCondition('w')}`;
-    const normalizedIdOrSlug = String(idOrSlug || '').trim();
-    const isNumericId = /^\d+$/.test(normalizedIdOrSlug);
+    const rawIdentifier = String(idOrSlug || '').trim();
+    const normalizedIdOrSlug = rawIdentifier.replace(/\.html$/i, '');
+    if (!normalizedIdOrSlug || normalizedIdOrSlug.length > 300) return null;
+    const seoOnly = options?.seoOnly === true;
 
     /**
      * 统一执行详情查询 SQL，避免多处分支重复拼接字段列表。
@@ -1265,28 +1128,36 @@ class FrontendService extends Service {
       return row || null;
     };
 
-    // 先尝试按 ID 查询，再按 slug 查询
-    let website;
-    if (isNumericId) {
-      website = await queryWebsiteDetail(
-        `(w.id = ? OR w.old_id = ?) AND w.is_delete = 0${statusCondition}`,
-        [ normalizedIdOrSlug, normalizedIdOrSlug ]
-      );
-      if (!website) return null;
-    }
+    /** 按当前记录 ID、兼容 ID 或别名查询一条记录。 */
+    const lookup = identifier => /^\d+$/.test(identifier)
+      ? queryWebsiteDetail(
+        `(w.id = ? OR w.old_id = ?) AND w.is_delete = 0${statusCondition} ORDER BY (w.id = ?) DESC LIMIT 1`,
+        [ identifier, identifier, identifier ]
+      )
+      : queryWebsiteDetail(`w.slug = ? AND w.is_delete = 0${statusCondition}`, [ identifier ]);
 
-    if (!website) {
-      website = await queryWebsiteDetail(
-        `w.slug = ? AND w.is_delete = 0${statusCondition}`,
-        [ normalizedIdOrSlug ]
-      );
+    const preferred = options.permalink && this.matchCustomWebsitePermalink(rawIdentifier, options.permalink);
+    let website = await lookup(preferred || normalizedIdOrSlug);
+    if (!website && !preferred) {
+      const setting = this.ctx.service.uied?.setting;
+      const permalink = options.permalink || await setting?.get('permalink_config').catch(() => ({})) || {};
+      const candidate = this.matchCustomWebsitePermalink(rawIdentifier, permalink);
+      if (candidate) {
+        const matched = await lookup(candidate);
+        if (matched && this.buildWebsitePermalinkPath(permalink, matched.id, matched.slug) === `/website/${rawIdentifier}`) {
+          website = matched;
+        }
+      }
+    } else if (preferred && (!website
+      || this.buildWebsitePermalinkPath(options.permalink, website.id, website.slug) !== `/website/${rawIdentifier}`)) {
+      website = await lookup(normalizedIdOrSlug);
     }
 
     if (!website) return null;
 
     // 获取父分类信息
     let parentCategory = null;
-    if (website.category_parent_id) {
+    if (!seoOnly && website.category_parent_id) {
       [ parentCategory ] = await app.model.query(
         'SELECT id, name, slug FROM uied_category WHERE id = ? AND is_delete = 0',
         { replacements: [ website.category_parent_id ], type: app.Sequelize.QueryTypes.SELECT }
@@ -1309,7 +1180,7 @@ class FrontendService extends Service {
     try {
       interactionSummary = {
         ...interactionSummary,
-        ...(await this.ctx.service.uied.websiteInteraction.getWebsiteInteractionSummary(website.id)),
+        ...(!seoOnly && await this.ctx.service.uied.websiteInteraction.getWebsiteInteractionSummary(website.id)),
       };
     } catch (error) {
       this.ctx.logger.warn('[frontend] 获取网站互动汇总失败，使用默认值:', error.message);
@@ -1321,16 +1192,18 @@ class FrontendService extends Service {
      */
     let commentsCount = 0;
     try {
-      const [ commentCountRow ] = await app.model.query(
-        `SELECT COUNT(1) AS total
+      if (!seoOnly) {
+        const [ commentCountRow ] = await app.model.query(
+          `SELECT COUNT(1) AS total
          FROM uied_website_comment
          WHERE website_id = ? AND is_delete = 0 AND status = 'approved'`,
-        {
-          replacements: [ website.id ],
-          type: app.Sequelize.QueryTypes.SELECT,
-        }
-      );
-      commentsCount = Number(commentCountRow?.total || 0);
+          {
+            replacements: [ website.id ],
+            type: app.Sequelize.QueryTypes.SELECT,
+          }
+        );
+        commentsCount = Number(commentCountRow?.total || 0);
+      }
     } catch (error) {
       this.ctx.logger.warn('[frontend] 统计网站评论数失败，使用默认值:', error.message);
     }
@@ -1341,12 +1214,15 @@ class FrontendService extends Service {
      */
     let trafficMetrics = null;
     try {
-      trafficMetrics = await this.ctx.service.uied.websiteTrafficMetric.getByWebsiteId(website.id);
+      if (!seoOnly) trafficMetrics = await this.ctx.service.uied.websiteTrafficMetric.getByWebsiteId(website.id);
     } catch (error) {
       this.ctx.logger.warn('[frontend] 获取网站访问数据失败，使用默认值:', error.message);
     }
 
     const tagBundle = this.parseWebsiteTagBundle(website.tags);
+    const rawPictures = screenshotDetails(website.screenshots);
+    const pictures = seoOnly || !rawPictures.length ? rawPictures
+      : await this.ctx.service.album.describeWebsiteScreenshots(rawPictures, this.ctx.service.uied.seoCenter.resolveSiteOrigin());
     return {
       id: String(website.id),
       name: website.name,
@@ -1370,7 +1246,8 @@ class FrontendService extends Service {
       seoDescription: website.seo_description,
       seoKeywords: website.seo_keywords,
       detailContent: website.detail_content,
-      screenshots: website.screenshots ? this.safeJsonParse(website.screenshots, []) : [],
+      screenshots: pictures.map(picture => picture.url),
+      screenshotDetails: pictures,
       thumbnail: website.thumbnail,
       visitBtnText: website.visit_btn_text,
       averageRating: Number(interactionSummary.averageRating || 0),
@@ -1674,7 +1551,10 @@ class FrontendService extends Service {
    */
   buildWebsitePermalinkPath(permalinkConfig = {}, websiteId, websiteSlug = '') {
     const idText = String(websiteId || '').trim();
-    const slugText = String(websiteSlug || '').trim() || idText;
+    const rawSlug = String(websiteSlug || '').trim();
+    const canUseSlug = rawSlug && !/[/?#\s]/.test(rawSlug) && !/^\d+$/.test(rawSlug)
+      && rawSlug !== '.' && rawSlug !== '..';
+    const slugText = canUseSlug ? rawSlug : idText;
     const structure = String(permalinkConfig?.structure || 'plain').trim().toLowerCase();
     const customPattern = String(permalinkConfig?.customPattern || '').trim();
 
@@ -1684,14 +1564,33 @@ class FrontendService extends Service {
     if (structure === 'name') {
       return this.normalizeRoutePath(`/website/${slugText}`, `/website/${idText}`);
     }
-    if (structure === 'custom' && customPattern) {
+    // 固定文本无法标识不同站点，回退到可解析的 ID；不改写存量配置。
+    if (structure === 'custom' && /%(?:id|slug|name)%/.test(customPattern)) {
       const resolved = customPattern
         .replace(/%id%/g, idText)
-        .replace(/%slug%/g, slugText)
-        .replace(/%name%/g, slugText);
-      return this.normalizeRoutePath(`/website/${resolved}`, `/website/${idText}`);
+        .replace(/%(?:slug|name)%/g, () => slugText);
+      if (/^[^/?#\s]+$/.test(resolved) && resolved !== '.' && resolved !== '..') {
+        return this.normalizeRoutePath(`/website/${resolved}`, `/website/${idText}`);
+      }
     }
     return this.normalizeRoutePath(`/website/${idText}`, '/website');
+  }
+
+  /** 从单段自定义固定链接中取出用于查找的 ID 或别名。 */
+  matchCustomWebsitePermalink(identifier, permalink = {}) {
+    if (permalink?.structure !== 'custom') return '';
+    const template = String(permalink.customPattern || '').trim();
+    if (!template || template.length > 200) return '';
+    const fields = [];
+    const parts = template.split(/(%(?:id|slug|name)%)/g).map(part => {
+      if (!/^%(?:id|slug|name)%$/.test(part)) return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      fields.push(part);
+      return part === '%id%' ? '([0-9]{1,20})' : '([^/]{1,200})';
+    });
+    if (!fields.length || fields.length > 3) return '';
+    const matches = new RegExp(`^${parts.join('')}$`).exec(identifier);
+    const position = fields.includes('%id%') ? fields.indexOf('%id%') : 0;
+    return matches?.[position + 1] || '';
   }
 
   /**
@@ -2103,62 +2002,14 @@ class FrontendService extends Service {
     };
   }
 
-  /**
-   * 规范化站点权重标签键（支持中英文别名）
-   * @param {unknown} value 原始值
-   * @return {string} 规范化后的键
-   */
+  /** 与网站编辑、前台聚合和推荐接口使用相同的权重枚举。 */
   normalizeWebsiteWeightTag(value) {
-    const raw = String(value || '').trim().toLowerCase();
-    const aliasMap = {
-      official: 'official',
-      'weight:official': 'official',
-      官网: 'official',
-      官方: 'official',
-      recommended: 'recommended',
-      recommend: 'recommended',
-      'weight:recommended': 'recommended',
-      推荐: 'recommended',
-      enterprise_verified: 'enterprise_verified',
-      enterpriseverified: 'enterprise_verified',
-      enterprise: 'enterprise_verified',
-      verified_enterprise: 'enterprise_verified',
-      'weight:enterprise_verified': 'enterprise_verified',
-      企业认证: 'enterprise_verified',
-    };
-    return aliasMap[raw] || '';
+    return websiteTags.normalizeWebsiteWeightTag(value);
   }
 
-  /**
-   * 解析网站标签，拆分普通标签与权重标签
-   * @param {unknown} source 标签原始值
-   * @return {{tags: string[], weightTags: string[]}} 规范化标签结构
-   */
+  /** 按入口兼容历史文本格式，并统一分类去重。 */
   parseWebsiteTagBundle(source) {
-    const rows = this.safeJsonParse(source, [])
-      .map(item => String(item || '').trim())
-      .filter(Boolean);
-    const tags = [];
-    const weightTags = [];
-    rows.forEach(item => {
-      const normalizedWeight = this.normalizeWebsiteWeightTag(item);
-      if (normalizedWeight) {
-        weightTags.push(normalizedWeight);
-        return;
-      }
-      if (String(item).toLowerCase().startsWith('weight:')) {
-        const fallback = this.normalizeWebsiteWeightTag(String(item).replace(/^weight:/i, ''));
-        if (fallback) {
-          weightTags.push(fallback);
-          return;
-        }
-      }
-      tags.push(item);
-    });
-    return {
-      tags: Array.from(new Set(tags)),
-      weightTags: Array.from(new Set(weightTags)),
-    };
+    return websiteTags.parseWebsiteTagBundle(source);
   }
 
   /**

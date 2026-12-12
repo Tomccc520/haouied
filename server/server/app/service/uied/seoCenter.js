@@ -627,10 +627,15 @@ class SeoCenterService extends Service {
   resolveSiteOrigin(customOrigin = '') {
     const candidate = this.normalizeString(customOrigin)
       || this.normalizeString(process.env.UIED_SITE_ORIGIN)
-      || this.normalizeString(this.ctx.request.origin)
+      || this.normalizeString(this.ctx.request?.origin)
       || 'https://hao.uied.cn';
     try {
-      return new URL(candidate).origin;
+      const url = new URL(candidate);
+      if (!['http:', 'https:'].includes(url.protocol)) return 'https://hao.uied.cn';
+      const forwarded = String(this.ctx.get?.('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+      const requestHost = String(this.ctx.host || '').toLowerCase();
+      if (forwarded === 'https' && url.host.toLowerCase() === requestHost) url.protocol = 'https:';
+      return url.origin;
     } catch (_error) {
       return 'https://hao.uied.cn';
     }
@@ -794,6 +799,14 @@ class SeoCenterService extends Service {
     });
 
     let routes = Array.isArray(manifest?.routes) ? manifest.routes : [];
+    const websiteSeo = this.ctx.service.uied.websiteSeo;
+    if (websiteSeo && routes.some(route => String(route?.path || '').startsWith('/website/'))) {
+      const shell = await websiteSeo.loadShell().catch(error => {
+        this.ctx.logger.warn('读取网站详情模板失败：%s', error.message);
+        return '';
+      });
+      if (!shell) routes = routes.filter(route => !String(route?.path || '').startsWith('/website/'));
+    }
     if (sitemapConfig.includeNoindex !== true) {
       routes = routes.filter(item => item?.noindex !== true);
     }
@@ -1733,6 +1746,7 @@ class SeoCenterService extends Service {
 
     let pushResult = {};
     try {
+      await this.checkWebsitePushAvailability(urls);
       if (platform === 'baidu') {
         pushResult = await this.pushToBaidu(urls, config.platformPush.baidu || {});
       } else if (platform === 'bing') {
@@ -1776,6 +1790,43 @@ class SeoCenterService extends Service {
 
     await this.appendLog(SEO_PUSH_LOG_KEY, logEntry, 100);
     return logEntry;
+  }
+
+  /** 推送前直查本站公开入口，避免首页回退、别名或未完成部署的详情进入推送队列。 */
+  async checkWebsitePushAvailability(urls) {
+    const websiteUrls = [];
+    for (const value of urls) {
+      let url;
+      try {
+        url = new URL(value);
+      } catch (_error) {
+        continue;
+      }
+      if (!url.pathname.startsWith('/website/')) continue;
+      websiteUrls.push(url);
+    }
+    if (!websiteUrls.length) return;
+    const shell = await this.ctx.service.uied.websiteSeo?.loadShell();
+    const canonicalTag = shell?.match(/<link\b(?=[^>]*\brel=["']canonical["'])[^>]*>/i)?.[0];
+    const releaseOrigin = canonicalTag?.match(/\bhref=["'](https?:\/\/[^"']+)["']/i)?.[1];
+    const configured = process.env.UIED_SITE_ORIGIN || releaseOrigin;
+    if (!configured) throw new Error('站点尚未配置用于核验详情的公开主域名');
+    const origin = this.resolveSiteOrigin(configured);
+    for (const url of websiteUrls) {
+      if (url.origin !== origin || url.username || url.password || url.search || url.hash) {
+        throw new Error('网址详情需使用本站站点地图中的规范链接');
+      }
+    }
+    for (let offset = 0; offset < websiteUrls.length; offset += 5) {
+      const available = await Promise.all(websiteUrls.slice(offset, offset + 5).map(async ({ href: url }) => {
+        const response = await this.ctx.curl(url, {
+          method: 'HEAD', followRedirect: false, timeout: [ 2500, 4500 ],
+        }).catch(() => null);
+        return response?.status === 200 && response.headers?.['x-uied-website-canonical'] === url ? '' : url;
+      }));
+      const unavailable = available.find(Boolean);
+      if (unavailable) throw new Error(`网址详情尚未公开可访问，请复查后重试：${unavailable}`);
+    }
   }
 
   /**

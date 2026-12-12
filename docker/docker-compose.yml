@@ -24,11 +24,13 @@ services:
       NODE_ENV: production
       EGG_SERVER_ENV: prod
       UIED_UPLOADS_ABS_DIR: /data/uploads
+      UIED_WEBSITE_SHELL_FILE: /data/website-web/index.html
     ports:
       - "127.0.0.1:${UIED_API_PORT:-8002}:8002"
     extra_hosts:
       - "host.docker.internal:${UIED_DOCKER_HOST_GATEWAY:-host-gateway}"
     volumes:
+      - "${UIED_WEB_HOST_DIR:-../frontend/build}:/data/website-web:ro"
       - "${UIED_UPLOADS_HOST_DIR:-./data/uploads}:/data/uploads"
       - "${UIED_LICENSES_HOST_DIR:-./data/licenses}:/app/licenses"
       - "${UIED_LOGS_HOST_DIR:-./data/logs}:/app/logs"

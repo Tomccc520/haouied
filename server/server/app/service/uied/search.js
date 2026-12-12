@@ -7,6 +7,8 @@
 
 'use strict';
 
+const websiteTags = require('../../util/websiteTags');
+
 const Service = require('egg').Service;
 
 class SearchService extends Service {
@@ -207,75 +209,14 @@ class SearchService extends Service {
     return this.parseTagBundle(rawTags).tags;
   }
 
-  /**
-   * 规范化站点权重标签键，兼容历史值与中英文别名
-   * @param {unknown} value 原始值
-   * @return {string} 规范化键
-   */
+  /** 与网站编辑、前台聚合和推荐接口使用相同的权重枚举。 */
   normalizeWebsiteWeightTag(value) {
-    const raw = String(value || '').trim().toLowerCase();
-    const aliasMap = {
-      official: 'official',
-      'weight:official': 'official',
-      '官网': 'official',
-      '官方': 'official',
-      recommended: 'recommended',
-      recommend: 'recommended',
-      'weight:recommended': 'recommended',
-      '推荐': 'recommended',
-      enterprise_verified: 'enterprise_verified',
-      enterpriseverified: 'enterprise_verified',
-      enterprise: 'enterprise_verified',
-      verified_enterprise: 'enterprise_verified',
-      'weight:enterprise_verified': 'enterprise_verified',
-      '企业认证': 'enterprise_verified',
-    };
-    return aliasMap[raw] || '';
+    return websiteTags.normalizeWebsiteWeightTag(value);
   }
 
-  /**
-   * 解析标签字段并拆分普通标签/权重标签
-   * @param {string|Array} rawTags 原始标签字段
-   * @return {{tags:string[], weightTags:string[]}} 标签结构
-   */
-  parseTagBundle(rawTags) {
-    const rows = (() => {
-      if (Array.isArray(rawTags)) {
-        return rawTags.map(item => String(item || '').trim()).filter(Boolean);
-      }
-      const text = String(rawTags || '').trim();
-      if (!text) return [];
-      try {
-        const parsed = JSON.parse(text);
-        if (Array.isArray(parsed)) {
-          return parsed.map(item => String(item || '').trim()).filter(Boolean);
-        }
-      } catch (error) {
-        // 兼容旧数据：非 JSON 文本继续按逗号拆分
-      }
-      return text.split(/[，,]/).map(item => String(item || '').trim()).filter(Boolean);
-    })();
-    const tags = [];
-    const weightTags = [];
-    rows.forEach(item => {
-      const normalizedWeight = this.normalizeWebsiteWeightTag(item);
-      if (normalizedWeight) {
-        weightTags.push(normalizedWeight);
-        return;
-      }
-      if (String(item).toLowerCase().startsWith('weight:')) {
-        const fallback = this.normalizeWebsiteWeightTag(String(item).replace(/^weight:/i, ''));
-        if (fallback) {
-          weightTags.push(fallback);
-          return;
-        }
-      }
-      tags.push(item);
-    });
-    return {
-      tags: Array.from(new Set(tags)),
-      weightTags: Array.from(new Set(weightTags)),
-    };
+  /** 按入口兼容历史文本格式，并统一分类去重。 */
+  parseTagBundle(source) {
+    return websiteTags.parseWebsiteTagBundle(source, true);
   }
 
   /**

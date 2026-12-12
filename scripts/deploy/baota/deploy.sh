@@ -276,6 +276,7 @@ restart_backend() {
   assert_backend_port_owner
   export UIED_BACKEND_DIR="$backend_dir"
   export UIED_API_ENV_FILE="$ENV_FILE"
+  export UIED_WEBSITE_SHELL_FILE="$SITE_ROOT/frontend/index.html"
   pm2 startOrReload "$SCRIPT_DIR/ecosystem.uied-api.config.cjs" --only uied-api --update-env
   pm2 save
   echo "[2/5] 后端已由 PM2 托管。"

@@ -33,6 +33,8 @@ class WebsiteController extends baseController {
         hasDetailContent,
         hasThumbnail,
         recycleBin,
+        includeContent,
+        afterId,
       } = ctx.query;
       const result = await ctx.service.uied.website.list({
         page: parseInt(pageNo),
@@ -48,6 +50,8 @@ class WebsiteController extends baseController {
         hasDetailContent,
         hasThumbnail,
         recycleBin,
+        includeContent: includeContent === '1',
+        afterId: Number(afterId),
       });
       this.result({ data: result });
     } catch (error) {
@@ -75,6 +79,22 @@ class WebsiteController extends baseController {
       ctx.logger.error('获取网站详情失败:', error);
       this.result({ code: 500, message: '获取网站详情失败' });
     }
+  }
+
+  /** 保存结果独立于公开页核验，后台用返回的规范地址检查访问。 */
+  async withPublicationState(data) {
+    const { ctx } = this;
+    const publication = { state: 'saved', url: '' };
+    if (data?.id && ctx.service.uied.websiteSeo) {
+      try {
+        const origin = ctx.service.uied.seoCenter.resolveSiteOrigin();
+        const meta = await ctx.service.uied.websiteSeo.metadata(String(data.id), origin);
+        publication.url = meta?.canonical || '';
+      } catch (error) {
+        ctx.logger.warn('网站已保存，暂时无法获取公开地址：%s', error.message);
+      }
+    }
+    return { ...data, publication };
   }
 
   /**
@@ -108,7 +128,7 @@ class WebsiteController extends baseController {
         return this.result({ code: 400, message: '发布网站时，名称和URL不能为空' });
       }
       const result = await ctx.service.uied.website.add(data);
-      this.result({ data: result, message: '创建成功' });
+      this.result({ data: await this.withPublicationState(result), message: '创建成功' });
     } catch (error) {
       ctx.logger.error('创建网站失败:', error);
       const rawMessage = String(error?.message || '').trim();
@@ -152,8 +172,11 @@ class WebsiteController extends baseController {
         return this.result({ code: 400, message: '缺少网站ID' });
       }
       const result = await ctx.service.uied.website.edit(data);
-      this.result({ data: result, message: '更新成功' });
+      this.result({ data: await this.withPublicationState(result), message: '更新成功' });
     } catch (error) {
+      if ([ 400, 409 ].includes(error.status)) {
+        return this.result({ code: error.status, status: error.status, message: error.message });
+      }
       ctx.logger.error('更新网站失败:', error);
       const rawMessage = String(error?.message || '').trim();
       if (rawMessage.includes('已存在') || rawMessage.includes('不存在')) {
